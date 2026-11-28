@@ -469,6 +469,21 @@ el ícono del launcher (color fijo).
 - **Errores:** archivo corrupto, que no es un .zip o al que le falta `note.json` (o con hojas, capas o trazos no válidos): Toast "Error al importar: archivo no válido", se deshace todo lo creado y la lista no cambia. Un id nuevo
   nunca pisa una nota existente.
 
+## Diálogo "Crear páginas nuevas" completo (v0.34.0)
+- **Color:** al elegir Fondo -> Color (y bajo un patrón), la muestra de color abre el MISMO selector completo del lápiz (`ColorPicker.show`: círculo cromático, HEX, gotero y colores guardados; ya no la paleta fija de 8). El gotero toma colores
+  de la hoja que está detrás del diálogo: mientras actúa (`pickPageColor`) la ventana del diálogo deja pasar los toques de fuera (`FLAG_NOT_TOUCH_MODAL`) y sin oscurecer, y los recupera al terminar.
+- **Imagen:** Fondo -> Imagen abre la galería (`REQ_NEWBG`); la imagen se guarda reducida (2048 px) en una copia temporal de la caché, con vista previa en el diálogo (tocarla elige otra). Al crear, CADA hoja nueva recibe su propia copia del
+  archivo en `images/<idNota>/` (así borrar o cambiar el fondo de una no afecta a las demás) y su `backgroundImagePath`. Sin imagen elegida no deja crear. La copia temporal se borra al cerrar el diálogo.
+- **Estirado del fondo:** la imagen de fondo se dibuja con `canvas.drawBitmap(bitmap, null, rect, paint)`, con `rect` = los límites de la hoja (fitXY), desde la v0.32.2. Si veías franjas, era una versión anterior; en esta cubre el 100 % del ancho y alto
+  tanto en la hoja como en las miniaturas.
+- **Patrones (`PagePattern.kt`, nuevo):** Fondo -> Patrón muestra un submenú Cuadrícula (cada 5 mm), Puntos (cada 5 mm) y Rayas (renglones cada 7 mm). Se dibujan POR CÓDIGO con `drawLines` y `drawPoints` en el espacio en mm de la hoja, sobre el color, en
+  lugar de generar un Bitmap del tamaño de la hoja: así quedan nítidos con cualquier zoom, no usan memoria de imagen ni archivos y no hay nada que guardar (la hoja solo recuerda el patrón en su JSON: `"bp"` 0 a 3). Los puntos ya calculados se guardan en
+  caché por patrón y tamaño. El color de las marcas se adapta al fondo. También se ven en las miniaturas del gestor de hojas. El JSON de página ahora admite `"bp"`; los proyectos .alont lo llevan dentro de `note.json` (importar y exportar no cambian).
+- **Número de páginas:** al crear se generan las N hojas de golpe (de 1 a 50), todas idénticas (mismo tamaño, color, patrón o imagen); `NoteStore.addPages` las añade en un solo guardado.
+- **Dimensiones personalizadas:** el menú de dimensiones tiene "Personalizado" debajo de A2; al elegirlo salen los campos Ancho y Alto en mm (decimales con punto o coma) y se oculta la orientación (las medidas son exactas). Límites: de 50 a 650 mm,
+  porque los trazos se guardan con coordenadas de 0 a 655 mm (fuera del rango, el aviso no deja crear). `NoteStore.pageSize(pg)` calcula el tamaño de cualquier hoja ("d":"C" con "w" y "h"); lo usan el editor y el gestor de hojas.
+  `PageViewport.Spec` ahora lleva `pattern`.
+
 ## Compilar
 Sube el proyecto a GitHub: el workflow `.github/workflows/build.yml` (Build APK, JDK 17, Gradle 8.9)
 genera el APK en la pestaña Actions → artefacto `AloNotes-debug`.

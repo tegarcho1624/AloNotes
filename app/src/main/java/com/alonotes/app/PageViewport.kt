@@ -55,7 +55,7 @@ import kotlin.math.sin
  * Los trazos se guardan en milímetros de la hoja, así que no dependen del zoom ni de la rotación.
  */
 internal class PageViewport(ctx: Context) : FrameLayout(ctx) {
-    class Spec(val wMm: Float, val hMm: Float, val bg: Int)
+    class Spec(val wMm: Float, val hMm: Float, val bg: Int, val pattern: Int = 0)
 
     var continuous = false
         private set

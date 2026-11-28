@@ -155,13 +155,9 @@ class PageManagerActivity : Activity() {
     }
 
     private fun specOf(pg: JSONObject): PageViewport.Spec {
-        var di = 1
-        for (k in DIMS.indices) if (DIMS[k] == pg.optString("d")) di = k
-        val a = MM[di][0]
-        val b = MM[di][1]
-        val land = pg.optString("o") != "P"
+        val sz = NoteStore.pageSize(pg) // incluye las hojas de medidas personalizadas
         val bg = pg.optInt("bg", 0xFFFFFFFF.toInt())
-        return if (land) PageViewport.Spec(max(a, b), minOf(a, b), bg) else PageViewport.Spec(minOf(a, b), max(a, b), bg)
+        return PageViewport.Spec(sz[0], sz[1], bg, NoteStore.pagePattern(pg))
     }
 
     // ---------- Barra superior ----------
@@ -341,6 +337,8 @@ class PageManagerActivity : Activity() {
         val pen = Paint(Paint.ANTI_ALIAS_FLAG)
         paint.color = spec.bg
         c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), paint)
+        // Patrón de fondo (igual que en la hoja)
+        if (spec.pattern != 0) PagePattern.draw(c, spec.wMm, spec.hMm, w.toFloat() / spec.wMm, spec.pattern, spec.bg)
         // Imagen de fondo de la hoja (estirada a toda la hoja, igual que en la hoja)
         val bgf = pl.backgroundFile
         val bgBm = if (bgf != null) ImageUtil.decodeFile(bgf.path, 640) else null

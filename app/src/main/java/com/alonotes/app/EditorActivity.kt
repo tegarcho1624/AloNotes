@@ -32,8 +32,9 @@ class EditorActivity : Activity() {
         const val REQ_PAGES = 42
         const val REQ_STICKER = 43
         const val REQ_BACKGROUND = 44
+        const val REQ_NEWBG = 45
         val DIMS = arrayOf("A5", "A4", "A3", "A2")
-        val DIM_LABELS = arrayOf("A5 (148 x 210 mm)", "A4 (210 x 297 mm)", "A3 (297 x 420 mm)", "A2 (420 x 594 mm)")
+        val DIM_LABELS = arrayOf("A5 (148 x 210 mm)", "A4 (210 x 297 mm)", "A3 (297 x 420 mm)", "A2 (420 x 594 mm)", "Personalizado")
         val MM = arrayOf(
             floatArrayOf(148f, 210f), floatArrayOf(210f, 297f),
             floatArrayOf(297f, 420f), floatArrayOf(420f, 594f)
@@ -971,6 +972,11 @@ class EditorActivity : Activity() {
             if (res == RESULT_OK && u != null) addStickerFromGallery(u)
             return
         }
+        if (req == REQ_NEWBG) {
+            val u = data?.data
+            if (res == RESULT_OK && u != null) setNewBgFromUri(u)
+            return
+        }
         if (req == REQ_BACKGROUND) {
             val u = data?.data
             if (res == RESULT_OK && u != null) setBackgroundFromUri(u)
@@ -1148,13 +1154,9 @@ class EditorActivity : Activity() {
         if (doc != null) {
             for (i in 0 until doc.pages.length()) {
                 val pg = doc.pages.optJSONObject(i) ?: continue
-                var di = 1
-                for (k in DIMS.indices) if (DIMS[k] == pg.optString("d")) di = k
-                val a = MM[di][0]
-                val b = MM[di][1]
-                val land = pg.optString("o") != "P"
+                val sz = NoteStore.pageSize(pg) // A5 a A2 (con orientación) o medidas personalizadas
                 val bg = pg.optInt("bg", 0xFFFFFFFF.toInt())
-                specs.add(if (land) PageViewport.Spec(maxOf(a, b), minOf(a, b), bg) else PageViewport.Spec(minOf(a, b), maxOf(a, b), bg))
+                specs.add(PageViewport.Spec(sz[0], sz[1], bg, NoteStore.pagePattern(pg)))
             }
         }
         total = specs.size
@@ -1183,7 +1185,11 @@ class EditorActivity : Activity() {
 
     // ---------- Diálogo "Crear páginas nuevas" ----------
 
-    private fun selector(initial: String, opts: Array<String>, sel: IntArray, softBlockOthers: Boolean): View {
+    /**
+     * Fila con un valor y un menú desplegable de [opts] (el elegido se guarda en sel[0]). [onPick] avisa de la elección para que el
+     * diálogo muestre u oculte las filas que dependen de ella.
+     */
+    private fun selector(initial: String, opts: Array<String>, sel: IntArray, onPick: ((Int) -> Unit)? = null): View {
         val s = LinearLayout(this)
         s.gravity = Gravity.CENTER_VERTICAL
         s.setPadding(dp(10), dp(8), dp(6), dp(8))
@@ -1197,12 +1203,9 @@ class EditorActivity : Activity() {
         UiKit.ripple(this, s, 8, 0)
         s.setOnClickListener {
             UiKit.dropdown(this, s, opts) { i ->
-                if (softBlockOthers && i != 0) {
-                    UiKit.soon(this) // Imagen y Patrón llegarán más adelante
-                } else {
-                    sel[0] = i
-                    t.text = opts[i]
-                }
+                sel[0] = i
+                t.text = opts[i]
+                onPick?.invoke(i)
             }
         }
         return s
@@ -1217,18 +1220,127 @@ class EditorActivity : Activity() {
         return r
     }
 
+    /** Campo de texto del diálogo (números, o decimales si [decimal]) con el mismo estilo que el de "Número de páginas". */
+    private fun numberField(initial: String, hint: String, decimal: Boolean): EditText {
+        val e = EditText(this)
+        e.inputType = if (decimal) InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL else InputType.TYPE_CLASS_NUMBER
+        e.setText(initial)
+        e.hint = hint
+        e.gravity = Gravity.END
+        e.setSingleLine(true)
+        e.setTextColor(getColor(R.color.ink))
+        e.setHintTextColor(getColor(R.color.mut))
+        e.typeface = FontManager.current(this)
+        e.backgroundTintList = ColorStateList.valueOf(ThemeUtils.accent(this))
+        return e
+    }
+
+    // Imagen de fondo elegida en el diálogo: copia temporal en la caché (se copia a cada hoja nueva al crear) y su vista previa.
+    private var newBgFile: File? = null
+    private var newBgThumb: ImageView? = null
+    private var newBgLabel: TextView? = null
+
+    private fun openNewBgPicker() {
+        val i = Intent(Intent.ACTION_OPEN_DOCUMENT)
+        i.addCategory(Intent.CATEGORY_OPENABLE)
+        i.type = "image/*"
+        @Suppress("DEPRECATION")
+        startActivityForResult(i, REQ_NEWBG)
+    }
+
+    /** Guarda en la caché (reducida a 2048 px, respetando EXIF) la imagen elegida para el fondo de las hojas nuevas y la muestra en el diálogo. */
+    private fun setNewBgFromUri(uri: Uri) {
+        Thread {
+            val dir = File(cacheDir, "newbg")
+            dir.mkdirs()
+            val f = ImageUtil.saveFromUri(this, uri, File(dir, UUID.randomUUID().toString()), 2048, 90, true)
+            runOnUiThread {
+                if (isFinishing) return@runOnUiThread
+                if (f == null) {
+                    toast("No se pudo abrir la imagen")
+                } else {
+                    newBgFile?.delete()
+                    newBgFile = f
+                    newBgThumb?.setImageBitmap(ImageUtil.decodeFile(f.path, 200))
+                    newBgLabel?.text = "Cambiar imagen"
+                }
+            }
+        }.start()
+    }
+
+    /**
+     * Elige el color de las hojas con el MISMO selector completo del lápiz (círculo cromático, HEX, gotero y colores guardados), anclado a
+     * [anchor] (la muestra de color del diálogo). El gotero toma colores de la hoja que está detrás: mientras actúa, el diálogo deja pasar
+     * los toques de fuera de su ventana y sin oscurecer, y los recupera al terminar.
+     */
+    private fun pickPageColor(dlg: DlgRef, anchor: View, initial: Int, got: (Int) -> Unit) {
+        val prev = PenOptions.eyedropperStart
+        val d = dlg.d
+        if (prev != null && d != null) {
+            PenOptions.eyedropperStart = { onColor, onCancel ->
+                val w = d.window
+                w?.addFlags(android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL)
+                w?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+                d.setCanceledOnTouchOutside(false)
+                val restore = {
+                    w?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL)
+                    w?.addFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+                    d.setCanceledOnTouchOutside(true)
+                }
+                prev({ c ->
+                    restore()
+                    onColor(c)
+                }, {
+                    restore()
+                    onCancel()
+                })
+            }
+        }
+        ColorPicker.show(this, anchor, initial, { c -> got(c or 0xFF000000.toInt()) }, { PenOptions.eyedropperStart = prev })
+    }
+
     private fun createPages() {
         val dim = intArrayOf(1)
         val ori = intArrayOf(0)
-        val bgSel = intArrayOf(0)
+        val bgSel = intArrayOf(0) // 0 color, 1 imagen, 2 patrón
+        val pat = intArrayOf(0) // 0 cuadrícula, 1 puntos, 2 rayas
         val color = intArrayOf(PAGE_COLORS[0])
+        newBgFile?.delete()
+        newBgFile = null
+        val ref = DlgRef()
         val l = UiKit.vbox(this, 22)
         val title = UiKit.text(this, "Crear páginas nuevas", 18, getColor(R.color.ink))
         title.setPadding(0, 0, 0, dp(8))
         l.addView(title)
-        l.addView(formRow("Dimensiones", selector(DIM_LABELS[1], DIM_LABELS, dim, false)))
-        l.addView(formRow("Orientación", selector("Horizontal", arrayOf("Horizontal", "Vertical"), ori, false)))
-        l.addView(formRow("Fondo", selector("Color", arrayOf("Color", "Imagen", "Patrón"), bgSel, true)))
+
+        // Dimensiones (A5 a A2 o Personalizado) y, si es Personalizado, ancho y alto en mm
+        val oriRow = formRow("Orientación", selector("Horizontal", arrayOf("Horizontal", "Vertical"), ori))
+        val wEdit = numberField("210", "Ancho mm", true)
+        val hEdit = numberField("297", "Alto mm", true)
+        val customRow = LinearLayout(this)
+        customRow.gravity = Gravity.CENTER_VERTICAL
+        customRow.setPadding(0, dp(2), 0, dp(6))
+        customRow.addView(UiKit.text(this, "Ancho:", 15, getColor(R.color.mut)))
+        customRow.addView(wEdit, LinearLayout.LayoutParams(0, -2, 1f))
+        val hl = UiKit.text(this, "Alto:", 15, getColor(R.color.mut))
+        hl.setPadding(dp(14), 0, 0, 0)
+        customRow.addView(hl)
+        customRow.addView(hEdit, LinearLayout.LayoutParams(0, -2, 1f))
+        customRow.visibility = View.GONE
+        l.addView(
+            formRow(
+                "Dimensiones",
+                selector(DIM_LABELS[1], DIM_LABELS, dim) { i ->
+                    val custom = i == DIMS.size
+                    customRow.visibility = if (custom) View.VISIBLE else View.GONE
+                    oriRow.visibility = if (custom) View.GONE else View.VISIBLE // con medidas propias no hay orientación
+                }
+            )
+        )
+        l.addView(customRow)
+        l.addView(oriRow)
+
+        // Fondo: Color, Imagen o Patrón
         val sw = View(this)
         sw.background = UiKit.oval(this, color[0], getColor(R.color.ln2), 1)
         val colorBox = LinearLayout(this)
@@ -1238,63 +1350,114 @@ class EditorActivity : Activity() {
         swp.leftMargin = dp(10)
         colorBox.addView(sw, swp)
         sw.setOnClickListener {
-            pickColor { c ->
+            pickPageColor(ref, sw, color[0]) { c ->
                 color[0] = c
                 sw.background = UiKit.oval(this, c, getColor(R.color.ln2), 1)
             }
         }
-        val cr = LinearLayout(this)
-        cr.gravity = Gravity.END
-        cr.addView(colorBox)
-        l.addView(cr)
-        val num = EditText(this)
-        num.inputType = InputType.TYPE_CLASS_NUMBER
-        num.setText("1")
-        num.gravity = Gravity.END
-        num.setSingleLine(true)
-        num.setTextColor(getColor(R.color.ink))
-        num.typeface = FontManager.current(this)
-        num.backgroundTintList = ColorStateList.valueOf(ThemeUtils.accent(this))
+        val colorRow = LinearLayout(this)
+        colorRow.gravity = Gravity.END
+        colorRow.addView(colorBox)
+
+        val patRow = formRow("Patrón", selector(PagePattern.names[0], PagePattern.names, pat))
+        patRow.visibility = View.GONE
+
+        val thumb = ImageView(this)
+        thumb.scaleType = ImageView.ScaleType.CENTER_CROP
+        thumb.background = UiKit.rect(this, getColor(R.color.sf2), 8, getColor(R.color.ln2))
+        newBgThumb = thumb
+        val imgLabel = UiKit.text(this, "Elegir imagen", 15, ThemeUtils.accentHi(this))
+        newBgLabel = imgLabel
+        val imgRow = LinearLayout(this)
+        imgRow.gravity = Gravity.END or Gravity.CENTER_VERTICAL
+        imgRow.setPadding(0, dp(4), 0, dp(4))
+        imgRow.addView(imgLabel)
+        val tp = UiKit.box(this, 56)
+        tp.leftMargin = dp(12)
+        imgRow.addView(thumb, tp)
+        UiKit.ripple(this, imgRow, 8, 0)
+        imgRow.setOnClickListener { openNewBgPicker() }
+        imgRow.visibility = View.GONE
+
+        l.addView(
+            formRow(
+                "Fondo",
+                selector("Color", arrayOf("Color", "Imagen", "Patrón"), bgSel) { i ->
+                    colorRow.visibility = if (i == 1) View.GONE else View.VISIBLE // el color también va debajo de un patrón
+                    patRow.visibility = if (i == 2) View.VISIBLE else View.GONE
+                    imgRow.visibility = if (i == 1) View.VISIBLE else View.GONE
+                    if (i == 1 && newBgFile == null) openNewBgPicker() // Imagen: abre la galería
+                }
+            )
+        )
+        l.addView(colorRow)
+        l.addView(patRow)
+        l.addView(imgRow)
+
+        // Número de páginas: se crean todas de golpe, idénticas (mismo tamaño y fondo)
+        val num = numberField("1", "", false)
         l.addView(formRow("Número de páginas", num, dp(90)))
-        val ref = DlgRef()
+
         val no = UiKit.btn(this, "Cancelar", getColor(R.color.mut))
         val ok = UiKit.btn(this, "Crear", ThemeUtils.accent(this))
         no.setOnClickListener { ref.dismiss() }
         ok.setOnClickListener {
             val n = (num.text.toString().trim().toIntOrNull() ?: 1).coerceIn(1, 50)
-            NoteStore.addPages(this, docId, n, DIMS[dim[0]], ori[0] == 0, color[0])
+            val dimKey = if (dim[0] < DIMS.size) DIMS[dim[0]] else "C"
+            var cw = 0f
+            var ch = 0f
+            if (dimKey == "C") {
+                cw = wEdit.text.toString().trim().replace(',', '.').toFloatOrNull() ?: 0f
+                ch = hEdit.text.toString().trim().replace(',', '.').toFloatOrNull() ?: 0f
+                val lo = NoteStore.CUSTOM_MIN_MM
+                val hi = NoteStore.CUSTOM_MAX_MM
+                if (cw < lo || cw > hi || ch < lo || ch > hi) {
+                    toast("Ancho y alto entre " + lo.toInt() + " y " + hi.toInt() + " mm")
+                    return@setOnClickListener
+                }
+            }
+            val img = if (bgSel[0] == 1) newBgFile else null
+            if (bgSel[0] == 1 && img == null) {
+                toast("Elige una imagen para el fondo")
+                return@setOnClickListener
+            }
+            val firstNew = NoteStore.get(this, docId)?.pages?.length() ?: 0
+            NoteStore.addPages(
+                this, docId, n, dimKey, ori[0] == 0, color[0],
+                if (bgSel[0] == 2) pat[0] + 1 else 0, cw, ch
+            )
+            if (img != null) {
+                // Cada hoja nueva tiene su propia copia del archivo de fondo (así borrar o cambiar el de una no afecta a las demás)
+                val dir = File(filesDir, "images/$docId")
+                dir.mkdirs()
+                for (k in 0 until n) {
+                    val ext = img.extension
+                    val name = UUID.randomUUID().toString() + if (ext.isEmpty()) "" else ".$ext"
+                    try {
+                        img.copyTo(File(dir, name), true)
+                        val pg = strokes.page(firstNew + k)
+                        pg.backgroundImagePath = name
+                        pg.bgDir = dir
+                    } catch (e: Exception) {
+                        // Esa hoja queda sin imagen de fondo
+                    }
+                }
+                persistLayers()
+            }
             ref.dismiss()
             renderPages()
         }
         val br = UiKit.buttons(this, no, ok)
         br.setPadding(0, dp(14), 0, 0)
         l.addView(br)
-        ref.d = UiKit.show(this, l, false)
-    }
-
-    private fun pickColor(got: (Int) -> Unit) {
-        val l = UiKit.vbox(this, 18)
-        val t = UiKit.text(this, "Color de la página", 17, getColor(R.color.ink))
-        t.setPadding(dp(4), 0, 0, dp(10))
-        l.addView(t)
-        val ref = DlgRef()
-        var row: LinearLayout? = null
-        for ((i, c) in PAGE_COLORS.withIndex()) {
-            if (i % 4 == 0) {
-                val nr = LinearLayout(this)
-                l.addView(nr)
-                row = nr
-            }
-            val s = View(this)
-            s.background = UiKit.oval(this, c, getColor(R.color.ln2), 1)
-            s.setOnClickListener {
-                ref.dismiss()
-                got(c)
-            }
-            val sp = UiKit.box(this, 52)
-            sp.setMargins(dp(8), dp(8), dp(8), dp(8))
-            row!!.addView(s, sp)
+        val d = UiKit.show(this, l, false)
+        ref.d = d
+        d.setOnDismissListener {
+            // La copia temporal ya no hace falta (las hojas nuevas tienen las suyas)
+            newBgFile?.delete()
+            newBgFile = null
+            newBgThumb = null
+            newBgLabel = null
         }
-        ref.d = UiKit.show(this, l, false)
     }
 }

@@ -288,8 +288,44 @@ internal object NoteStore {
         save(c, all)
     }
 
+    // Tamaños de las hojas (mm: ancho corto x alto largo) y límites de las medidas personalizadas. Los trazos se guardan con coordenadas
+    // de 0 a 655 mm, por eso una hoja no puede medir más de 650.
+    private val PRESET_DIMS = arrayOf("A5", "A4", "A3", "A2")
+    private val PRESET_MM = arrayOf(
+        floatArrayOf(148f, 210f), floatArrayOf(210f, 297f), floatArrayOf(297f, 420f), floatArrayOf(420f, 594f)
+    )
+    const val CUSTOM_MIN_MM = 50f
+    const val CUSTOM_MAX_MM = 650f
+
+    /**
+     * [ancho, alto] en mm de la hoja con ese JSON de página. "d": A5, A4, A3 o A2 con "o" (L horizontal, P vertical), o "C"
+     * (personalizada) con "w" y "h" exactos en mm (entre [CUSTOM_MIN_MM] y [CUSTOM_MAX_MM]).
+     */
+    fun pageSize(pg: JSONObject): FloatArray {
+        if (pg.optString("d") == "C") {
+            val w = pg.optDouble("w", 210.0).toFloat().coerceIn(CUSTOM_MIN_MM, CUSTOM_MAX_MM)
+            val h = pg.optDouble("h", 297.0).toFloat().coerceIn(CUSTOM_MIN_MM, CUSTOM_MAX_MM)
+            return floatArrayOf(w, h)
+        }
+        var di = 1
+        for (k in PRESET_DIMS.indices) if (PRESET_DIMS[k] == pg.optString("d")) di = k
+        val a = PRESET_MM[di][0]
+        val b = PRESET_MM[di][1]
+        return if (pg.optString("o") != "P") floatArrayOf(maxOf(a, b), minOf(a, b)) else floatArrayOf(minOf(a, b), maxOf(a, b))
+    }
+
+    /** Patrón de fondo de la hoja ("bp": 0 ninguno, 1 cuadrícula, 2 puntos, 3 rayas; ver PagePattern). */
+    fun pagePattern(pg: JSONObject): Int = pg.optInt("bp", 0).coerceIn(0, 3)
+
+    /**
+     * Añade [n] hojas idénticas al final de la nota (mismo tamaño, color y patrón). [dim] = "C" (personalizada) usa [customW] x [customH] mm
+     * tal cual; si no, A5, A4, A3 o A2 con [landscape]. [pattern]: 0 ninguno, 1 cuadrícula, 2 puntos, 3 rayas.
+     */
     @Synchronized
-    fun addPages(c: Context, id: String, n: Int, dim: String, landscape: Boolean, bg: Int) {
+    fun addPages(
+        c: Context, id: String, n: Int, dim: String, landscape: Boolean, bg: Int,
+        pattern: Int = 0, customW: Float = 0f, customH: Float = 0f
+    ) {
         val all = load(c)
         for (item in all) {
             if (item.id != id) continue
@@ -297,8 +333,15 @@ internal object NoteStore {
                 for (k in 0 until n) {
                     val o = JSONObject()
                     o.put("d", dim)
-                    o.put("o", if (landscape) "L" else "P")
+                    if (dim == "C") {
+                        o.put("w", customW.toDouble())
+                        o.put("h", customH.toDouble())
+                        o.put("o", if (customW >= customH) "L" else "P") // para quien solo mire la orientación (miniaturas)
+                    } else {
+                        o.put("o", if (landscape) "L" else "P")
+                    }
                     o.put("bg", bg)
+                    if (pattern in 1..3) o.put("bp", pattern)
                     item.pages.put(o)
                 }
             } catch (ignored: Exception) {

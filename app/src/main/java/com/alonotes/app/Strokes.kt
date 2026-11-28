@@ -848,6 +848,8 @@ internal class PageView(ctx: Context, val spec: PageViewport.Spec, private val p
         rect.set(0f, 0f, width.toFloat(), height.toFloat())
         c.drawRect(rect, bg)
         val pl = page()
+        // Patrón de fondo (cuadrícula, puntos o rayas): dibujado por código sobre el color, debajo de todo lo demás
+        if (spec.pattern != 0) PagePattern.draw(c, spec.wMm, spec.hMm, scale, spec.pattern, spec.bg)
         // Imagen de fondo de la hoja: debajo de todas las capas y trazos, estirada para cubrir EXACTAMENTE el ancho y el alto de la hoja
         // (fitXY: sin conservar la proporción, así que se deforma si la imagen no tiene la misma proporción que la hoja). El rectángulo de
         // destino es el de los límites de la hoja. Se carga aparte; mientras no esté lista se ve solo el color.
