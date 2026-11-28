@@ -201,6 +201,29 @@ internal object NoteStore {
         return it
     }
 
+    /**
+     * Crea una nota con un id ya decidido y sus hojas (importar un proyecto .alont): el id es nuevo, así que nunca pisa otra nota. Sus
+     * archivos (trazos, capas, imágenes) ya están en su sitio. [pages] es la lista de hojas del proyecto (tamaño y color de cada una).
+     */
+    @Synchronized
+    fun addImported(
+        c: Context, id: String, parent: String, name: String, category: String, favorite: Boolean, pages: JSONArray
+    ): Item {
+        val all = load(c)
+        val it = Item()
+        it.id = id
+        it.parent = parent
+        it.name = name
+        it.folder = false
+        it.t = System.currentTimeMillis()
+        it.categoryId = if (CategoryStore.get(c, category) == null) CategoryStore.DEFAULT_ID else category
+        it.isFavorite = favorite
+        it.pages = pages
+        all.add(it)
+        save(c, all)
+        return it
+    }
+
     @Synchronized
     fun rename(c: Context, id: String, name: String) {
         val all = load(c)

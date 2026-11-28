@@ -675,6 +675,9 @@ internal object StrokeStore {
 
     private fun file(c: Context, id: String) = File(File(c.filesDir, "strokes"), "$id.bin")
 
+    /** El archivo de trazos de la nota [id] (existe o no): lo usa el exportar/importar proyectos. */
+    fun pathOf(c: Context, id: String): File = file(c, id)
+
     /** Espera a que terminen las escrituras pendientes (para leer justo después, desde otra pantalla). */
     fun flush() {
         try {

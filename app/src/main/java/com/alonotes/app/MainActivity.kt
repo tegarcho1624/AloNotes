@@ -10,6 +10,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
+import android.widget.Toast
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -29,6 +30,8 @@ import java.util.Locale
 class MainActivity : Activity() {
     private companion object {
         const val REQ_ICON = 21
+        const val REQ_EXPORT = 22
+        const val REQ_IMPORT = 23
     }
 
     private var folderId = ""
@@ -48,6 +51,7 @@ class MainActivity : Activity() {
     private lateinit var touch: ItemTouchHelper
     private var themeVer = 0
     private var pendingIconFolder: String? = null
+    private var pendingExport: NoteStore.Item? = null // nota que se está exportando (mientras el usuario elige dónde guardarla)
     private var dragging = false
     private var moved = false
     private var dragged: NoteStore.Item? = null
@@ -158,7 +162,10 @@ class MainActivity : Activity() {
         menu.orientation = LinearLayout.VERTICAL
         menu.gravity = Gravity.END
         menu.addView(fabRow("Nuevo documento", Icons.DOC) { newDocument() })
-        menu.addView(fabRow("Importar documento", Icons.PDF) { UiKit.soon(this) })
+        menu.addView(fabRow("Importar documento", Icons.PDF) {
+            toggleMenu(false)
+            startImport()
+        })
         menu.addView(fabRow("Crear carpeta", Icons.FOLDER) { newFolder() })
         menu.addView(fabRow("Cerrar menú", Icons.CLOSE) { toggleMenu(false) })
         menu.visibility = View.GONE
@@ -230,11 +237,115 @@ class MainActivity : Activity() {
     override fun onActivityResult(req: Int, res: Int, data: Intent?) {
         super.onActivityResult(req, res, data)
         val uri = data?.data
+        if (req == REQ_EXPORT) {
+            val note = pendingExport
+            pendingExport = null
+            if (res == RESULT_OK && uri != null && note != null) doExport(note, uri)
+            return
+        }
+        if (req == REQ_IMPORT) {
+            if (res == RESULT_OK && uri != null) doImport(uri)
+            return
+        }
         val id = pendingIconFolder
         if (req == REQ_ICON && res == RESULT_OK && uri != null && id != null) {
             FolderMenu.applyIcon(this, id, uri) { refresh() }
         }
         pendingIconFolder = null
+    }
+
+    // ---------- Exportar e importar proyectos (.alont) ----------
+
+    /**
+     * Exportar proyecto: abre el explorador de archivos del sistema para elegir dónde guardar "<nota>.alont". (La app usa Activity simple,
+     * sin androidx.activity, así que no hay ActivityResultContracts: es el mismo selector del sistema, ACTION_CREATE_DOCUMENT, con
+     * startActivityForResult. El tipo es "octet-stream" para que el sistema no le añada otra extensión.)
+     */
+    private fun startExport(note: NoteStore.Item) {
+        pendingExport = note
+        val i = Intent(Intent.ACTION_CREATE_DOCUMENT)
+        i.addCategory(Intent.CATEGORY_OPENABLE)
+        i.type = "application/octet-stream"
+        i.putExtra(Intent.EXTRA_TITLE, ProjectIO.fileName(note.name))
+        @Suppress("DEPRECATION")
+        startActivityForResult(i, REQ_EXPORT)
+    }
+
+    /** Empaqueta la nota en el archivo elegido (en segundo plano) y avisa del resultado. */
+    private fun doExport(note: NoteStore.Item, uri: android.net.Uri) {
+        Toast.makeText(this, "Exportando…", Toast.LENGTH_SHORT).show()
+        Thread {
+            var ok = false
+            try {
+                val out = contentResolver.openOutputStream(uri, "w")
+                if (out != null) {
+                    ProjectIO.export(this, note, out)
+                    ok = true
+                }
+            } catch (e: Exception) {
+                ok = false
+            }
+            if (!ok) {
+                try {
+                    android.provider.DocumentsContract.deleteDocument(contentResolver, uri) // no deja un archivo a medias
+                } catch (ignored: Exception) {
+                    // Si no se puede borrar, el usuario lo verá en el explorador.
+                }
+            }
+            runOnUiThread {
+                Toast.makeText(
+                    this,
+                    if (ok) "Proyecto exportado" else "No se pudo exportar el proyecto",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }.start()
+    }
+
+    /**
+     * Importar documento: abre el explorador de archivos para elegir un .alont (o un .zip). El sistema no puede filtrar por una extensión
+     * propia, así que se muestran los archivos en general y el contenido decide si es un proyecto válido.
+     */
+    private fun startImport() {
+        val i = Intent(Intent.ACTION_OPEN_DOCUMENT)
+        i.addCategory(Intent.CATEGORY_OPENABLE)
+        i.type = "*/*"
+        i.putExtra(
+            Intent.EXTRA_MIME_TYPES,
+            arrayOf("application/octet-stream", "application/zip", "application/x-zip-compressed")
+        )
+        @Suppress("DEPRECATION")
+        startActivityForResult(i, REQ_IMPORT)
+    }
+
+    /**
+     * Importa el proyecto elegido como una nota NUEVA (id nuevo para la nota y para sus archivos, ver ProjectIO) en la carpeta y la
+     * categoría que se están viendo. Archivo corrupto o sin el JSON principal: "Error al importar: archivo no válido" y sin cambios.
+     */
+    private fun doImport(uri: android.net.Uri) {
+        val parent = folderId
+        val category = categoryId
+        val favorite = viewMode == ViewMode.MODO_FAVORITOS
+        Toast.makeText(this, "Importando…", Toast.LENGTH_SHORT).show()
+        Thread {
+            var made: NoteStore.Item? = null
+            try {
+                val input = contentResolver.openInputStream(uri)
+                if (input != null) made = ProjectIO.import(this, input, parent, category, favorite)
+            } catch (e: Exception) {
+                made = null
+            }
+            val n = made
+            runOnUiThread {
+                if (isFinishing) return@runOnUiThread
+                if (n != null) {
+                    refresh() // la nota nueva aparece en la lista
+                    Toast.makeText(this, "Proyecto importado: " + n.name, Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(this, "Error al importar: archivo no válido", Toast.LENGTH_LONG).show()
+                }
+            }
+        }.start()
     }
 
     // ---------- Datos ----------
@@ -457,6 +568,7 @@ class MainActivity : Activity() {
         })
         l.addView(UiKit.sheetRow(this, Icons.FOLDER, "Mover", ink, ref) { UiKit.soon(this) })
         l.addView(UiKit.sheetRow(this, Icons.DOC, "Duplicar", ink, ref) { UiKit.soon(this) })
+        if (!it.folder) l.addView(UiKit.sheetRow(this, Icons.ARROW_UP, "Exportar proyecto", ink, ref) { startExport(it) })
         l.addView(UiKit.sheetRow(this, Icons.CLOSE, "Eliminar", getColor(R.color.danger), ref) {
             val extra = if (it.folder) " Se borrará todo su contenido." else ""
             UiKit.confirm(this, "¿Eliminar «" + it.name + "»?" + extra, "Eliminar") {

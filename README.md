@@ -455,6 +455,20 @@ el ícono del launcher (color fijo).
   `canvas.drawBitmap(bitmap, null, rect, paint)` con `rect` = los límites de la hoja (se quitó la `Matrix`). Las miniaturas del gestor de hojas usan el mismo estirado. Nada más cambió (capas, trazos, guardado).
   (Esto reemplaza lo dicho de centerCrop en la sección v0.32.0.)
 
+## Exportar e importar proyectos .alont (v0.33.0)
+- **Exportar proyecto:** en el menú de una NOTA (mantener presionada; no sale en carpetas), después de Duplicar. Abre el explorador de archivos del sistema (`ACTION_CREATE_DOCUMENT`) para elegir dónde guardar "<nota>.alont"
+  (la app usa `Activity` simple, sin androidx.activity, así que no hay `ActivityResultContracts`: es el mismo selector con `startActivityForResult`; tipo `application/octet-stream` para que no le añada otra extensión). Se escribe en un hilo
+  aparte; si falla se borra el archivo a medias.
+- **El .alont es un .zip** (`ProjectIO.kt`, nuevo): `manifest.json` (formato y versión), `note.json` (el JSON principal: id de origen, nombre, fecha y las hojas con su tamaño y color), `layers.json` (el de `filesDir/layers/<id>.json`),
+  `strokes.bin` (el de `filesDir/strokes/<id>.bin`) y `images/` (todo `filesDir/images/<id>/`: fotos, stickers e imágenes de fondo). En esta app las notas no son archivos sueltos sino entradas del JSON de `SharedPreferences "notes"`, por eso
+  `note.json` es esa entrada. Faltan `layers.json`, `strokes.bin` e `images/` si la nota no tiene dibujos ni imágenes.
+- **Importar documento** (menú flotante +): abre el explorador (`ACTION_OPEN_DOCUMENT`, `*/*` con tipos octet-stream y zip: el sistema no filtra por una extensión propia, así que el contenido decide si es válido). Pasos de `ProjectIO.import`:
+  descomprime en una carpeta temporal de la caché (rechaza rutas con `..` y limita cantidad y tamaño), lee `note.json`, genera un **id nuevo** para la nota, copia cada imagen con **nombre nuevo** a `images/<idNuevo>/`, reescribe el JSON de capas
+  (nombres de imagen nuevos, también el de la imagen de fondo, ids nuevos para imágenes y textos, y los enlaces internos de la nota a sí misma, "idViejo|hoja", ahora a la nueva; los de trazos también), copia `strokes.bin` (comprobando su cabecera) a
+  `strokes/<idNuevo>.bin` y, por último, crea la nota (`NoteStore.addImported`) en la carpeta y categoría que se están viendo; la lista se actualiza. Los enlaces a OTRAS notas no se tocan (en otra tablet no existirían).
+- **Errores:** archivo corrupto, que no es un .zip o al que le falta `note.json` (o con hojas, capas o trazos no válidos): Toast "Error al importar: archivo no válido", se deshace todo lo creado y la lista no cambia. Un id nuevo
+  nunca pisa una nota existente.
+
 ## Compilar
 Sube el proyecto a GitHub: el workflow `.github/workflows/build.yml` (Build APK, JDK 17, Gradle 8.9)
 genera el APK en la pestaña Actions → artefacto `AloNotes-debug`.
