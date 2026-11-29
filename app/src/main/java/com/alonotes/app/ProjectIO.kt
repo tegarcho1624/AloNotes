@@ -50,6 +50,7 @@ internal object ProjectIO {
 
     /** Escribe la nota [item] como proyecto .alont en [out] (que se cierra al terminar). Lanza una excepción si falla. */
     fun export(c: Context, item: NoteStore.Item, out: OutputStream) {
+        if (NoteStore.isTrashed(c, item.id)) throw IllegalStateException("la nota está en la Papelera") // lo eliminado no se exporta
         StrokeStore.flush() // lo que aún se esté escribiendo, a disco
         LayerRepository.flush()
         ZipOutputStream(BufferedOutputStream(out)).use { z ->
@@ -170,6 +171,7 @@ internal object ProjectIO {
      * toca la original. Si algo falla se deshace lo creado y se lanza la excepción (la lista no cambia). La copia no es favorita.
      */
     fun duplicate(c: Context, src: NoteStore.Item): NoteStore.Item {
+        if (NoteStore.isTrashed(c, src.id)) throw IllegalStateException("la nota está en la Papelera")
         StrokeStore.flush() // lo que aún se esté escribiendo, a disco, antes de copiar
         LayerRepository.flush()
         val id = UUID.randomUUID().toString()

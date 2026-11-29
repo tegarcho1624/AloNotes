@@ -131,6 +131,9 @@ internal interface DrawerHost {
     fun onSelectAll()
     fun onSelectFavorites()
 
+    /** Se tocó "Papelera": la pantalla muestra solo lo eliminado. */
+    fun onSelectTrash()
+
     /** Se renombró o eliminó una categoría: hay que recargar la pantalla (y el título). */
     fun onCategoriesChanged()
 }
@@ -250,7 +253,8 @@ internal class DrawerPanel(
         col.addView(View(a), LinearLayout.LayoutParams(-1, dp(12)))
         val favSel = mode == ViewMode.MODO_FAVORITOS
         add(plainItem(Icons.STAR5, "Favoritos", if (favSel) hi else ink, favSel) { host.onSelectFavorites() })
-        add(plainItem(Icons.TRASH, "Papelera", ink, false) { UiKit.soon(a) })
+        val trashSel = mode == ViewMode.MODO_PAPELERA
+        add(plainItem(Icons.TRASH, "Papelera", if (trashSel) hi else ink, trashSel) { host.onSelectTrash() })
 
         val line = View(a)
         line.setBackgroundColor(a.getColor(R.color.ln2))

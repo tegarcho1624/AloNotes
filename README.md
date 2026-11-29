@@ -521,6 +521,21 @@ el ícono del launcher (color fijo).
   (1-300; "mnt" encuentra "Mis Notas"). Con varias palabras primero se prueba la frase completa y, si no, todas deben aparecer. Resultados de mayor a menor puntuación (máx. 200).
 - Solo se modificó `MainActivity.kt` y se añadió `FuzzySearch.kt`; no hay cambios en el editor, `PageViewport.kt`, datos ni manifiesto.
 
+## Papelera de reciclaje (v0.38.0)
+- **Eliminar = enviar a la Papelera** (borrado suave). En las opciones de una nota o carpeta, "Mover a la Papelera" solo marca el elemento y todo su contenido (`NoteStore.Item.isTrashed`, JSON `"tr"`, con
+  `"trr"` = el elemento que el usuario eliminó y `"td"` = fecha). No cambia carpeta, categoría ni archivos y no borra nada. `NoteStore.trash(id)`.
+- **Todo lo marcado desaparece de la app:** `allNotes`, `favorites`, `children`, `foldersForMove`, `notesForLinks` (los destinos de enlaces del editor), `archivedFolders`, `contentsOf` y `move` lo ignoran, y
+  `NoteStore.get` devuelve `null` (para el editor, las hojas y los enlaces internos es una nota "eliminada"). Por eso tampoco sale en la búsqueda, y `ProjectIO.export` / `duplicate` lo rechazan.
+  Los JSON anteriores no traen `"tr"` y cargan como no eliminados.
+- **Papelera** (menú lateral): `ViewMode.MODO_PAPELERA`. Muestra solo lo que el usuario eliminó (`NoteStore.trashed`: no lo que se fue dentro de una carpeta), lo último eliminado primero, con su
+  miniatura y la fecha de eliminación. El + se oculta, no se arrastra y tocar no abre (se avisa). Mantener presionado (o el chevrón): **Restaurar** y **Eliminar definitivamente**. Si está vacía: "La papelera está vacía".
+- **Restaurar** (`NoteStore.restore`): vuelve a su carpeta y categoría, junto con lo que se eliminó con él (lo que ya estaba en la papelera de antes sigue ahí). Si su carpeta ya no está disponible
+  (sigue en la papelera o se eliminó para siempre), pasa a la raíz de su categoría y se avisa, para que nunca quede escondido.
+- **Eliminar definitivamente / Vaciar papelera** (`NoteStore.purge` / `emptyTrash`, el botón de basura roja de la barra superior, con confirmación): son los únicos que borran de verdad, con la lógica de siempre
+  (ícono, trazos `.bin`, capas, miniatura, imágenes, archivado). Solo actúan sobre lo que ya está en la papelera. Primero se guarda la lista ya sin ellos (`commit()`) y solo si eso salió bien se borran los
+  archivos; se hace en segundo plano. `NoteStore.delete` ya no existe (para que nadie borre sin querer).
+- **No cambia:** `PageViewport.kt`, `EditorActivity.kt`, el formato `.alont`, trazos, capas e imágenes.
+
 ## Compilar
 Sube el proyecto a GitHub: el workflow `.github/workflows/build.yml` (Build APK, JDK 17, Gradle 8.9)
 genera el APK en la pestaña Actions → artefacto `AloNotes-debug`.

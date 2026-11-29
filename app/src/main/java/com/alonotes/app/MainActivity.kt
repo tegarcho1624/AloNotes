@@ -76,6 +76,7 @@ class MainActivity : Activity() {
     // Búsqueda (barra desplegable en esta misma pantalla)
     private var searching = false
     private lateinit var topBar: View
+    private lateinit var emptyTrashBtn: View // "Vaciar papelera": solo en la Papelera y si hay algo
     private lateinit var searchBar: LinearLayout
     private lateinit var searchField: EditText
     private lateinit var searchClear: View
@@ -125,6 +126,13 @@ class MainActivity : Activity() {
             refresh()
         }
 
+        override fun onSelectTrash() {
+            closeSearch()
+            viewMode = ViewMode.MODO_PAPELERA
+            folderId = ""
+            refresh()
+        }
+
         override fun onCategoriesChanged() = refresh()
     }
 
@@ -163,6 +171,10 @@ class MainActivity : Activity() {
         crumb.gravity = Gravity.CENTER_VERTICAL
         crumb.setPadding(dp(8), 0, 0, 0)
         bar.addView(crumb, LinearLayout.LayoutParams(0, -2, 1f))
+        val emptyBtn = UiKit.iconBtn(this, Icons.TRASH, getColor(R.color.danger), 48, 24) { confirmEmptyTrash() }
+        emptyBtn.visibility = View.GONE
+        emptyTrashBtn = emptyBtn
+        bar.addView(emptyBtn, UiKit.box(this, 48))
         val sortBtn = UiKit.iconBtn(this, Icons.SORT, hi, 48, 24)
         sortBtn.setOnClickListener { showSortMenu(sortBtn) }
         bar.addView(sortBtn, UiKit.box(this, 48))
@@ -224,6 +236,7 @@ class MainActivity : Activity() {
         fab = circle(Icons.PLUS)
         fab.setOnClickListener {
             // Carpetas: menú (documento/carpeta). Listas planas: crea una nota directamente.
+            if (viewMode == ViewMode.MODO_PAPELERA) return@setOnClickListener // en la papelera no se crea nada
             if (viewMode == ViewMode.MODO_CARPETAS) toggleMenu(true) else newDocument()
         }
         val fp = FrameLayout.LayoutParams(dp(60), dp(60), Gravity.BOTTOM or Gravity.END)
@@ -542,7 +555,8 @@ class MainActivity : Activity() {
 
     /** Menú de un elemento al mantener presionado sin arrastrar (carpeta: ícono y archivar; nota: favoritos, renombrar...). */
     private fun openItemMenu(d: NoteStore.Item) {
-        if (d.folder) FolderMenu.show(this, d, { pickIcon(d.id) }) { refresh() } else options(d)
+        if (viewMode == ViewMode.MODO_PAPELERA) trashMenu(d)
+        else if (d.folder) FolderMenu.show(this, d, { pickIcon(d.id) }) { refresh() } else options(d)
     }
 
     // ---------- Buscar ----------
@@ -633,7 +647,8 @@ class MainActivity : Activity() {
         resultsRv.visibility = View.GONE
         emptyMsg.visibility = View.GONE
         rv.visibility = View.VISIBLE
-        fab.visibility = View.VISIBLE
+        updateFab()
+        updateEmptyHint()
     }
 
     private fun showKeyboard(v: View) {
@@ -803,8 +818,12 @@ class MainActivity : Activity() {
             ViewMode.MODO_CARPETAS -> NoteStore.children(this, folderId, categoryId)
             ViewMode.MODO_TODAS_LAS_NOTAS -> NoteStore.allNotes(this, categoryId)
             ViewMode.MODO_FAVORITOS -> NoteStore.favorites(this)
+            ViewMode.MODO_PAPELERA -> NoteStore.trashed(this)
         }
         items.addAll(if (sortAz) sortedAz(list) else list)
+        emptyTrashBtn.visibility = if (viewMode == ViewMode.MODO_PAPELERA && items.isNotEmpty()) View.VISIBLE else View.GONE
+        updateFab()
+        updateEmptyHint()
         adapter.notifyDataSetChanged()
         buildCrumb()
         drawerPanel.refresh()
@@ -821,7 +840,11 @@ class MainActivity : Activity() {
         val ink = getColor(R.color.ink)
         if (viewMode != ViewMode.MODO_CARPETAS) {
             // Listas planas: solo el título del modo.
-            val t = if (viewMode == ViewMode.MODO_FAVORITOS) "Favoritos" else "Todas las notas"
+            val t = when (viewMode) {
+                ViewMode.MODO_FAVORITOS -> "Favoritos"
+                ViewMode.MODO_PAPELERA -> "Papelera"
+                else -> "Todas las notas"
+            }
             crumb.addView(UiKit.text(this, t, 20, ink))
             return
         }
@@ -957,7 +980,7 @@ class MainActivity : Activity() {
     private fun toggleMenu(open: Boolean) {
         scrim.visibility = if (open) View.VISIBLE else View.GONE
         fabMenu.visibility = if (open) View.VISIBLE else View.GONE
-        fab.visibility = if (open) View.GONE else View.VISIBLE
+        if (open) fab.visibility = View.GONE else updateFab()
     }
 
     private fun newDocument() {
@@ -1008,14 +1031,89 @@ class MainActivity : Activity() {
         l.addView(UiKit.sheetRow(this, Icons.FOLDER, "Mover", ink, ref) { if (it.folder) UiKit.soon(this) else showMoveDialog(it) })
         l.addView(UiKit.sheetRow(this, Icons.DOC, "Duplicar", ink, ref) { if (it.folder) UiKit.soon(this) else duplicateNote(it) })
         if (!it.folder) l.addView(UiKit.sheetRow(this, Icons.ARROW_UP, "Exportar proyecto", ink, ref) { startExport(it) })
-        l.addView(UiKit.sheetRow(this, Icons.CLOSE, "Eliminar", getColor(R.color.danger), ref) {
-            val extra = if (it.folder) " Se borrará todo su contenido." else ""
-            UiKit.confirm(this, "¿Eliminar «" + it.name + "»?" + extra, "Eliminar") {
-                NoteStore.delete(this, it.id)
+        l.addView(UiKit.sheetRow(this, Icons.TRASH, "Mover a la Papelera", getColor(R.color.danger), ref) {
+            val extra = if (it.folder) " Se moverá todo su contenido." else ""
+            UiKit.confirm(this, "¿Mover «" + it.name + "» a la Papelera?" + extra, "Mover") {
+                NoteStore.trash(this, it.id)
                 refresh()
+                Toast.makeText(this, "Movido a la Papelera", Toast.LENGTH_SHORT).show()
             }
         })
         ref.d = UiKit.show(this, l, true)
+    }
+
+    // ---------- Papelera ----------
+
+    /** El + se oculta en la papelera, en la búsqueda y con el menú abierto. */
+    private fun updateFab() {
+        if (!::fab.isInitialized || !::fabMenu.isInitialized) return
+        fab.visibility =
+            if (searching || viewMode == ViewMode.MODO_PAPELERA || fabMenu.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+    }
+
+    /** "La papelera está vacía" cuando no hay nada (no pisa los mensajes de la búsqueda). */
+    private fun updateEmptyHint() {
+        if (searching || !::emptyMsg.isInitialized) return
+        if (viewMode == ViewMode.MODO_PAPELERA && items.isEmpty()) showEmptyMsg("La papelera está vacía")
+        else emptyMsg.visibility = View.GONE
+    }
+
+    /** Mantener presionado un elemento de la papelera: solo Restaurar y Eliminar definitivamente. */
+    private fun trashMenu(x: NoteStore.Item) {
+        val l = UiKit.vbox(this, 12)
+        val title = UiKit.text(this, x.name, 17, getColor(R.color.ink))
+        title.setSingleLine(true)
+        title.ellipsize = TextUtils.TruncateAt.END
+        title.setPadding(dp(14), dp(8), dp(14), dp(8))
+        l.addView(title)
+        val ref = DlgRef()
+        l.addView(UiKit.sheetRow(this, Icons.UNDO, "Restaurar", getColor(R.color.ink), ref) { restoreItem(x) })
+        l.addView(UiKit.sheetRow(this, Icons.CLOSE, "Eliminar definitivamente", getColor(R.color.danger), ref) { confirmPurge(x) })
+        ref.d = UiKit.show(this, l, true)
+    }
+
+    /** Restaurar: vuelve a su carpeta y categoría; si esa carpeta ya no está disponible, a la raíz de su categoría (y se avisa). */
+    private fun restoreItem(x: NoteStore.Item) {
+        val msg = when (NoteStore.restore(this, x.id)) {
+            NoteStore.RestoreResult.IN_PLACE -> "Restaurado"
+            NoteStore.RestoreResult.TO_ROOT -> "Restaurado en la raíz de su categoría (su carpeta original ya no está disponible)"
+            NoteStore.RestoreResult.NOT_FOUND -> "Ya no está en la Papelera"
+        }
+        refresh()
+        Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+    }
+
+    private fun confirmPurge(x: NoteStore.Item) {
+        val extra = if (x.folder) " Se borrará todo su contenido." else ""
+        UiKit.confirm(this, "¿Eliminar «" + x.name + "» para siempre?" + extra + " No se puede deshacer.", "Eliminar") {
+            purgeInBackground { NoteStore.purge(this, x.id) }
+        }
+    }
+
+    private fun confirmEmptyTrash() {
+        UiKit.confirm(this, "¿Eliminar todos los elementos para siempre? No se puede deshacer.", "Vaciar") {
+            purgeInBackground { NoteStore.emptyTrash(this) }
+        }
+    }
+
+    /** El borrado definitivo toca muchos archivos: se hace en segundo plano y al terminar se recarga la lista. */
+    private fun purgeInBackground(work: () -> Boolean) {
+        Toast.makeText(this, "Eliminando…", Toast.LENGTH_SHORT).show()
+        Thread {
+            var ok = false
+            try {
+                ok = work()
+            } catch (e: Exception) {
+                ok = false
+            }
+            runOnUiThread {
+                if (isFinishing) return@runOnUiThread
+                refresh()
+                Toast.makeText(
+                    this, if (ok) "Eliminado definitivamente" else "No se pudo eliminar", Toast.LENGTH_SHORT
+                ).show()
+            }
+        }.start()
     }
 
     // ---------- Adaptador ----------
@@ -1043,7 +1141,9 @@ class MainActivity : Activity() {
             val it = items[position - off()]
             val v = h.itemView.tag as Views
             v.name.text = it.name
-            v.date.text = fmt.format(Date(it.t))
+            v.date.text =
+                if (viewMode == ViewMode.MODO_PAPELERA && it.trashedAt > 0) "Elim. " + fmt.format(Date(it.trashedAt))
+                else fmt.format(Date(it.t))
             v.thumb.removeAllViews()
             val iconPath = if (it.folder) FolderIconStore.get(this@MainActivity, it.id) else null
             if (it.folder && iconPath != null) {
@@ -1104,6 +1204,11 @@ class MainActivity : Activity() {
                 }
             }
             h.itemView.setOnClickListener { _ ->
+                if (viewMode == ViewMode.MODO_PAPELERA) {
+                    // Lo eliminado no se abre: primero se restaura (mantener presionado).
+                    Toast.makeText(this@MainActivity, "Mantén presionado para restaurarlo", Toast.LENGTH_SHORT).show()
+                    return@setOnClickListener
+                }
                 if (it.folder) {
                     folderId = it.id
                     refresh()
@@ -1125,7 +1230,7 @@ class MainActivity : Activity() {
                 touch.startDrag(h)
                 true
             }
-            v.more.setOnClickListener { _ -> options(it) }
+            v.more.setOnClickListener { _ -> if (viewMode == ViewMode.MODO_PAPELERA) trashMenu(it) else options(it) }
         }
     }
 
@@ -1181,5 +1286,8 @@ internal enum class ViewMode {
     MODO_TODAS_LAS_NOTAS,
 
     /** Lista plana de las notas favoritas (de todas las categorías). */
-    MODO_FAVORITOS
+    MODO_FAVORITOS,
+
+    /** Lo eliminado (notas y carpetas): se restaura o se elimina definitivamente. */
+    MODO_PAPELERA
 }

@@ -11,8 +11,13 @@ import java.util.UUID
  * Biblioteca de notas y carpetas. SharedPreferences "notes", clave "items" (JSON):
  * [{"i":id,"p":idCarpetaPadre ("" = raíz),"n":nombre,"f":esCarpeta,"t":fecha ms,
  *   "c":idCategoria ("default" si falta),"fav":esFavorita,
+ *   "tr":estáEnLaPapelera,"trr":idDeLoQueSeEliminóJuntoConEste,"td":fechaDeEliminación ms,
  *   "pg":[{"d":"A4","o":"L"|"P","bg":colorARGB}]}]
  * Las categorías están en CategoryStore. JSON corrupto => lista vacía, sin crash.
+ *
+ * Papelera (borrado suave): [trash] solo marca ("tr") el elemento y todo su contenido; no cambia carpeta, categoría ni archivos, y no
+ * borra nada. Todas las consultas públicas ignoran lo marcado (y [get] devuelve null, así que para el resto de la app está "eliminado").
+ * Solo [purge] y [emptyTrash] borran de verdad (datos, trazos, capas, imágenes y miniatura), y solo lo que ya está en la papelera.
  */
 internal object NoteStore {
     class Item {
@@ -24,7 +29,19 @@ internal object NoteStore {
         var pages = JSONArray()
         var categoryId = CategoryStore.DEFAULT_ID
         var isFavorite = false
+
+        /** En la papelera: oculto en toda la app hasta que se restaure o se elimine definitivamente. */
+        var isTrashed = false
+
+        /** Id del elemento que el usuario eliminó (él mismo o la carpeta que lo contenía): al restaurar una carpeta vuelve solo lo que se eliminó con ella. */
+        var trashRoot = ""
+
+        /** Cuándo se envió a la papelera (ms). */
+        var trashedAt = 0L
     }
+
+    /** Resultado de [restore]. */
+    enum class RestoreResult { NOT_FOUND, IN_PLACE, TO_ROOT }
 
     private fun sp(c: Context): SharedPreferences =
         c.getSharedPreferences("notes", Context.MODE_PRIVATE)
@@ -44,6 +61,9 @@ internal object NoteStore {
                 it.t = o.optLong("t")
                 it.categoryId = o.optString("c", CategoryStore.DEFAULT_ID).ifEmpty { CategoryStore.DEFAULT_ID }
                 it.isFavorite = o.optBoolean("fav", false)
+                it.isTrashed = o.optBoolean("tr", false)
+                it.trashRoot = o.optString("trr", "")
+                it.trashedAt = o.optLong("td", 0L)
                 o.optJSONArray("pg")?.let { pg -> it.pages = pg }
                 out.add(it)
             }
@@ -54,7 +74,7 @@ internal object NoteStore {
     }
 
     @Synchronized
-    private fun save(c: Context, l: List<Item>) {
+    private fun save(c: Context, l: List<Item>, sync: Boolean = false): Boolean {
         try {
             val a = JSONArray()
             for (it in l) {
@@ -66,12 +86,21 @@ internal object NoteStore {
                 o.put("t", it.t)
                 o.put("c", it.categoryId)
                 o.put("fav", it.isFavorite)
+                if (it.isTrashed) {
+                    o.put("tr", true)
+                    o.put("trr", it.trashRoot)
+                    o.put("td", it.trashedAt)
+                }
                 o.put("pg", it.pages)
                 a.put(o)
             }
-            sp(c).edit().putString("items", a.toString()).apply()
+            val e = sp(c).edit().putString("items", a.toString())
+            if (sync) return e.commit()
+            e.apply()
+            return true
         } catch (ignored: Exception) {
             // Si no se puede guardar, se conserva el estado anterior.
+            return false
         }
     }
 
@@ -113,19 +142,19 @@ internal object NoteStore {
         val items = load(c)
         val byId = items.associateBy { it.id }
         val arch = ArchiveStore.ids(c)
-        return items.filter { !it.folder && catOf(it, known) == category && !underArchived(it, byId, arch) }
+        return items.filter { !it.folder && !it.isTrashed && catOf(it, known) == category && !underArchived(it, byId, arch) }
             .sortedByDescending { it.t }
     }
 
     /** Todas las notas (sin carpetas) de cualquier categoría, por nombre: destinos de los enlaces internos. */
-    fun notesForLinks(c: Context): List<Item> = load(c).filter { !it.folder }.sortedBy { it.name.lowercase() }
+    fun notesForLinks(c: Context): List<Item> = load(c).filter { !it.folder && !it.isTrashed }.sortedBy { it.name.lowercase() }
 
     /** Notas favoritas de todas las categorías, las más recientes primero. */
     fun favorites(c: Context): List<Item> {
         val items = load(c)
         val byId = items.associateBy { it.id }
         val arch = ArchiveStore.ids(c)
-        return items.filter { !it.folder && it.isFavorite && !underArchived(it, byId, arch) }
+        return items.filter { !it.folder && !it.isTrashed && it.isFavorite && !underArchived(it, byId, arch) }
             .sortedByDescending { it.t }
     }
 
@@ -155,7 +184,7 @@ internal object NoteStore {
     /** Carpetas primero (sin las archivadas), luego notas; orden manual guardado y lo nuevo al final. En la raíz solo la categoría dada. */
     fun children(c: Context, parent: String, category: String = CategoryStore.DEFAULT_ID): List<Item> {
         val known = CategoryStore.ids(c)
-        val all = load(c).filter { it.parent == parent && (parent.isNotEmpty() || catOf(it, known) == category) }
+        val all = load(c).filter { it.parent == parent && !it.isTrashed && (parent.isNotEmpty() || catOf(it, known) == category) }
         val arch = ArchiveStore.ids(c)
         val saved = OrderStore.get(c, orderKey(parent, category))
         val folders = all.filter { it.folder && !arch.contains(it.id) }.sortedByDescending { it.t }
@@ -166,16 +195,17 @@ internal object NoteStore {
     /** Carpetas archivadas (de cualquier nivel). */
     fun archivedFolders(c: Context): List<Item> {
         val arch = ArchiveStore.ids(c)
-        return load(c).filter { it.folder && arch.contains(it.id) }.sortedBy { it.name.lowercase() }
+        return load(c).filter { it.folder && !it.isTrashed && arch.contains(it.id) }.sortedBy { it.name.lowercase() }
     }
 
     /** Contenido de una carpeta sin filtrar archivadas (para Archivados). */
     fun contentsOf(c: Context, parent: String): List<Item> =
-        load(c).filter { it.parent == parent }.sortedWith(Comparator { x, y ->
+        load(c).filter { it.parent == parent && !it.isTrashed }.sortedWith(Comparator { x, y ->
             if (x.folder != y.folder) (if (x.folder) -1 else 1) else y.t.compareTo(x.t)
         })
 
-    fun get(c: Context, id: String): Item? = load(c).firstOrNull { it.id == id }
+    /** La nota o carpeta [id]; null si no existe o está en la papelera (para el resto de la app, la papelera es "eliminado"). */
+    fun get(c: Context, id: String): Item? = load(c).firstOrNull { it.id == id && !it.isTrashed }
 
     @Synchronized
     fun add(
@@ -232,7 +262,7 @@ internal object NoteStore {
         val items = load(c)
         val byId = items.associateBy { it.id }
         val arch = ArchiveStore.ids(c)
-        return items.filter { it.folder && !arch.contains(it.id) && !underArchived(it, byId, arch) }
+        return items.filter { it.folder && !it.isTrashed && !arch.contains(it.id) && !underArchived(it, byId, arch) }
     }
 
     /**
@@ -242,7 +272,7 @@ internal object NoteStore {
     @Synchronized
     fun move(c: Context, id: String, parent: String, category: String): Boolean {
         val all = load(c)
-        val x = all.firstOrNull { it.id == id && !it.folder } ?: return false
+        val x = all.firstOrNull { it.id == id && !it.folder && !it.isTrashed } ?: return false
         x.parent = parent
         x.categoryId = category
         save(c, all)
@@ -259,17 +289,103 @@ internal object NoteStore {
         save(c, all)
     }
 
-    /** Borra el elemento y, si es carpeta, todo su contenido. */
-    @Synchronized
-    fun delete(c: Context, id: String) {
-        val all = load(c)
-        val gone = HashSet<String>()
-        gone.add(id)
+    /** [start] y todo lo que cuelga de ellos (a cualquier nivel). */
+    private fun subtreeOf(all: List<Item>, start: Set<String>): HashSet<String> {
+        val out = HashSet<String>(start)
         var grew = true
         while (grew) {
             grew = false
-            for (it in all) if (gone.contains(it.parent) && gone.add(it.id)) grew = true
+            for (x in all) if (out.contains(x.parent) && out.add(x.id)) grew = true
         }
+        return out
+    }
+
+    /** ¿Es [x] (ya en la papelera) lo que el usuario eliminó, y no algo que se fue con una carpeta? Si su origen ya no está en la papelera, también cuenta. */
+    private fun isTrashRoot(x: Item, byId: Map<String, Item>): Boolean =
+        x.trashRoot.isEmpty() || x.trashRoot == x.id || byId[x.trashRoot]?.isTrashed != true
+
+    /**
+     * Eliminar = enviar a la papelera: marca el elemento y, si es carpeta, todo su contenido. NO borra nada ni cambia su carpeta o categoría
+     * (así [restore] lo devuelve a su sitio). Lo que ya estaba en la papelera de antes conserva su propio origen.
+     */
+    @Synchronized
+    fun trash(c: Context, id: String) {
+        val all = load(c)
+        val root = all.firstOrNull { it.id == id } ?: return
+        if (root.isTrashed) return
+        val sub = subtreeOf(all, setOf(id))
+        val now = System.currentTimeMillis()
+        for (x in all) if (sub.contains(x.id) && !x.isTrashed) {
+            x.isTrashed = true
+            x.trashRoot = id
+            x.trashedAt = now
+        }
+        save(c, all)
+    }
+
+    /**
+     * Saca de la papelera [id] y lo que se eliminó junto con él. Vuelve a su carpeta; si esa carpeta ya no está (sigue en la papelera o se
+     * eliminó para siempre) pasa a la raíz de su categoría, para que nunca quede escondido en un lugar inaccesible.
+     */
+    @Synchronized
+    fun restore(c: Context, id: String): RestoreResult {
+        val all = load(c)
+        val x = all.firstOrNull { it.id == id && it.isTrashed } ?: return RestoreResult.NOT_FOUND
+        var toRoot = false
+        if (x.parent.isNotEmpty()) {
+            val p = all.firstOrNull { it.id == x.parent }
+            if (p == null || p.isTrashed) {
+                x.parent = ""
+                toRoot = true
+            }
+        }
+        for (y in all) if (y.isTrashed && (y.id == x.id || y.trashRoot == x.id)) {
+            y.isTrashed = false
+            y.trashRoot = ""
+            y.trashedAt = 0L
+        }
+        save(c, all)
+        return if (toRoot) RestoreResult.TO_ROOT else RestoreResult.IN_PLACE
+    }
+
+    /** Lo que hay en la papelera: lo eliminado por el usuario (no lo que se fue dentro de una carpeta), lo último eliminado primero. */
+    fun trashed(c: Context): List<Item> {
+        val all = load(c)
+        val byId = all.associateBy { it.id }
+        return all.filter { it.isTrashed && isTrashRoot(it, byId) }.sortedByDescending { it.trashedAt }
+    }
+
+    /** ¿Está [id] en la papelera? */
+    fun isTrashed(c: Context, id: String): Boolean = load(c).firstOrNull { it.id == id }?.isTrashed == true
+
+    /** Eliminar definitivamente [id] (debe estar en la papelera) y, si es carpeta, todo su contenido. false si no estaba o no se pudo guardar. */
+    @Synchronized
+    fun purge(c: Context, id: String): Boolean {
+        val all = load(c)
+        val root = all.firstOrNull { it.id == id } ?: return false
+        if (!root.isTrashed) return false // lo que no está en la papelera nunca se borra de verdad
+        return removeForever(c, all, setOf(id))
+    }
+
+    /** Vacía la papelera: borra de verdad todo lo que está en ella (y lo que cuelga de ello). true si no había nada o se pudo. */
+    @Synchronized
+    fun emptyTrash(c: Context): Boolean {
+        val all = load(c)
+        val start = all.filter { it.isTrashed }.map { it.id }.toSet()
+        if (start.isEmpty()) return true
+        return removeForever(c, all, start)
+    }
+
+    /**
+     * El borrado físico (la lógica de siempre): por cada elemento, su ícono, trazos, capas, miniatura, imágenes y marca de archivado.
+     * Primero se guarda la lista ya sin ellos (con commit); solo si eso salió bien se borran los archivos, así nunca queda una nota
+     * en la lista con sus archivos ya borrados.
+     */
+    private fun removeForever(c: Context, all: List<Item>, start: Set<String>): Boolean {
+        val gone = subtreeOf(all, start)
+        if (!save(c, all.filter { !gone.contains(it.id) }, true)) return false
+        StrokeStore.flush() // que ninguna escritura pendiente vuelva a crear un archivo ya borrado
+        LayerRepository.flush()
         for (g in gone) {
             FolderIconStore.remove(c, g)
             StrokeStore.delete(c, g)
@@ -282,7 +398,7 @@ internal object NoteStore {
             }
             ArchiveStore.set(c, g, false)
         }
-        save(c, all.filter { !gone.contains(it.id) })
+        return true
     }
 
     /** Reemplaza la lista de hojas de la nota (orden y datos de cada hoja). Trazos y capas se guardan aparte, en el mismo orden. */
