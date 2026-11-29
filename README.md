@@ -508,6 +508,19 @@ el ícono del launcher (color fijo).
   El formato `.alont` no cambia (no lleva miniatura).
 - **No cambia:** datos de notas, trazos, capas, imágenes, carpetas, fondos y todo el dibujo del editor.
 
+## Ordenar y Buscar en la biblioteca (v0.37.0)
+- **Ordenar** (ícono de líneas con flecha): menú con **Personalizado** (el orden de arrastrar y soltar de siempre; en Todas las notas / Favoritos, el de siempre: más recientes primero) y **A-Z**
+  (por nombre, sin distinguir mayúsculas ni acentos; las carpetas siguen yendo antes que las notas). La opción activa sale en acento y con marca. Se guarda en `SharedPreferences "library"`, clave `sort`
+  (`custom` | `az`). En A-Z no se arrastra (si no, se guardaría el orden A-Z como si fuera el personalizado): el toque largo abre directamente el menú de la carpeta o la nota. El orden personalizado
+  guardado (`local_order`) no se toca, así que al volver a Personalizado está intacto.
+- **Buscar** (lupa): la barra superior se convierte en un campo de búsqueda (atrás a la izquierda, borrar a la derecha) y la lista de resultados reemplaza a la cuadrícula; el botón + se oculta. Busca en
+  **todas las categorías y carpetas** visibles (las archivadas, y lo que hay dentro, no salen, igual que en la biblioteca). Cada resultado muestra su ícono, el nombre con lo coincidente resaltado y su
+  ubicación ("Categoría › Carpeta"). Tocar una **nota** la abre en el editor; tocar una **carpeta** cierra la búsqueda y entra a esa carpeta (en su categoría). Atrás o la flecha cierran la búsqueda.
+- **`FuzzySearch.kt` (nuevo, sin dependencias de Android):** todo se compara sin mayúsculas ni acentos. Prioridades: nombre exacto (1100) > **empieza** con el texto (901-1000, el más corto primero) >
+  **una palabra** del nombre empieza con el texto (601-700; "not" encuentra "Mis Notas") > lo **contiene** en cualquier parte (401-500) > **difusa**: las letras aparecen en orden y juntas, desde 3 letras
+  (1-300; "mnt" encuentra "Mis Notas"). Con varias palabras primero se prueba la frase completa y, si no, todas deben aparecer. Resultados de mayor a menor puntuación (máx. 200).
+- Solo se modificó `MainActivity.kt` y se añadió `FuzzySearch.kt`; no hay cambios en el editor, `PageViewport.kt`, datos ni manifiesto.
+
 ## Compilar
 Sube el proyecto a GitHub: el workflow `.github/workflows/build.yml` (Build APK, JDK 17, Gradle 8.9)
 genera el APK en la pestaña Actions → artefacto `AloNotes-debug`.

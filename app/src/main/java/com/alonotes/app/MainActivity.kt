@@ -3,13 +3,26 @@ package com.alonotes.app
 import android.app.Activity
 import android.content.Intent
 import android.content.res.Configuration
+import android.graphics.Color
 import android.graphics.Outline
+import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
 import android.os.Bundle
+import android.text.Editable
+import android.text.SpannableString
+import android.text.Spanned
 import android.text.TextUtils
+import android.text.TextWatcher
+import android.text.style.ForegroundColorSpan
+import android.text.style.StyleSpan
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.widget.EditText
+import android.widget.PopupWindow
 import android.widget.Toast
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -18,7 +31,9 @@ import android.widget.ScrollView
 import android.widget.TextView
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.ItemTouchHelper
+import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import java.text.Collator
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -56,6 +71,26 @@ class MainActivity : Activity() {
     private var dragging = false
     private var moved = false
     private var dragged: NoteStore.Item? = null
+    private var sortAz = false // orden: false = Personalizado (el de arrastrar y soltar), true = A-Z. SharedPreferences "library", clave "sort"
+
+    // Búsqueda (barra desplegable en esta misma pantalla)
+    private var searching = false
+    private lateinit var topBar: View
+    private lateinit var searchBar: LinearLayout
+    private lateinit var searchField: EditText
+    private lateinit var searchClear: View
+    private lateinit var resultsRv: RecyclerView
+    private lateinit var resultsAdapter: ResultAdapter
+    private lateinit var emptyMsg: TextView
+    private val searchIndex = ArrayList<SearchEntry>()
+    private val hits = ArrayList<SearchHit>()
+
+    /** Una nota o carpeta buscable: su ubicación ("Categoría › Carpeta") y su nombre ya plegado (sin mayúsculas ni acentos). */
+    private class SearchEntry(val item: NoteStore.Item, val category: String, val path: String, val folded: String)
+
+    private class SearchHit(val e: SearchEntry, val score: Int, val marks: BooleanArray)
+
+    private class ResultRow(val icon: ImageView, val name: TextView, val path: TextView)
     private val fmt = SimpleDateFormat("EEE dd MMM, HH:mm", Locale("es"))
 
     private fun dp(v: Number) = UiKit.dp(this, v)
@@ -69,6 +104,7 @@ class MainActivity : Activity() {
         override val mode: ViewMode get() = viewMode
 
         override fun onSelectCategory(id: String) {
+            closeSearch()
             categoryId = id
             viewMode = ViewMode.MODO_CARPETAS
             folderId = ""
@@ -76,12 +112,14 @@ class MainActivity : Activity() {
         }
 
         override fun onSelectAll() {
+            closeSearch()
             viewMode = ViewMode.MODO_TODAS_LAS_NOTAS
             folderId = ""
             refresh()
         }
 
         override fun onSelectFavorites() {
+            closeSearch()
             viewMode = ViewMode.MODO_FAVORITOS
             folderId = ""
             refresh()
@@ -95,6 +133,7 @@ class MainActivity : Activity() {
         ThemeUtils.applyTo(this)
         themeVer = ThemeUtils.version()
         NoteStore.migrate(this)
+        sortAz = getSharedPreferences("library", MODE_PRIVATE).getString("sort", "custom") == "az"
         if (b != null) {
             folderId = b.getString("folder") ?: ""
             categoryId = b.getString("cat") ?: CategoryStore.DEFAULT_ID
@@ -124,14 +163,18 @@ class MainActivity : Activity() {
         crumb.gravity = Gravity.CENTER_VERTICAL
         crumb.setPadding(dp(8), 0, 0, 0)
         bar.addView(crumb, LinearLayout.LayoutParams(0, -2, 1f))
-        for (t in intArrayOf(Icons.SORT, Icons.SEARCH)) {
-            bar.addView(UiKit.iconBtn(this, t, hi, 48, 24) { UiKit.soon(this) }, UiKit.box(this, 48))
-        }
+        val sortBtn = UiKit.iconBtn(this, Icons.SORT, hi, 48, 24)
+        sortBtn.setOnClickListener { showSortMenu(sortBtn) }
+        bar.addView(sortBtn, UiKit.box(this, 48))
+        bar.addView(UiKit.iconBtn(this, Icons.SEARCH, hi, 48, 24) { openSearch() }, UiKit.box(this, 48))
         bar.addView(
             UiKit.iconBtn(this, Icons.GEAR, hi, 48, 24) { startActivity(Intent(this, SettingsActivity::class.java)) },
             UiKit.box(this, 48)
         )
         col.addView(bar, LinearLayout.LayoutParams(-1, dp(56)))
+        topBar = bar
+        searchBar = buildSearchBar(hi)
+        col.addView(searchBar, LinearLayout.LayoutParams(-1, dp(56)))
         val line = View(this)
         line.setBackgroundColor(getColor(R.color.ln))
         col.addView(line, LinearLayout.LayoutParams(-1, dp(1)))
@@ -150,7 +193,10 @@ class MainActivity : Activity() {
         rv.adapter = adapter
         touch = ItemTouchHelper(dragCallback)
         touch.attachToRecyclerView(rv)
-        col.addView(rv, LinearLayout.LayoutParams(-1, 0, 1f))
+        val body = FrameLayout(this)
+        body.addView(rv, FrameLayout.LayoutParams(-1, -1))
+        buildResults(body)
+        col.addView(body, LinearLayout.LayoutParams(-1, 0, 1f))
 
         // Menú flotante (+)
         scrim = View(this)
@@ -222,6 +268,11 @@ class MainActivity : Activity() {
             }
         }
         refresh()
+        if (searching) {
+            // Volvió de una nota: se renueva el índice (por si algo cambió) y se repite la búsqueda.
+            buildSearchIndex()
+            runSearch(searchField.text.toString())
+        }
     }
 
     override fun onPause() {
@@ -233,6 +284,7 @@ class MainActivity : Activity() {
     @Suppress("OVERRIDE_DEPRECATION")
     override fun onBackPressed() {
         if (drawer.isOpen) drawer.close()
+        else if (searching) closeSearch()
         else if (fabMenu.visibility == View.VISIBLE) toggleMenu(false)
         else if (hasBack()) goUp()
         else if (viewMode != ViewMode.MODO_CARPETAS) {
@@ -439,6 +491,303 @@ class MainActivity : Activity() {
         }.start()
     }
 
+    // ---------- Ordenar ----------
+
+    /** A-Z por nombre (sin distinguir mayúsculas ni acentos). Las carpetas siguen yendo primero, como en el orden personalizado. */
+    private fun sortedAz(list: List<NoteStore.Item>): List<NoteStore.Item> {
+        val col = Collator.getInstance(Locale("es"))
+        col.strength = Collator.PRIMARY
+        return list.sortedWith(Comparator { a, b ->
+            if (a.folder != b.folder) (if (a.folder) -1 else 1) else col.compare(a.name, b.name)
+        })
+    }
+
+    private fun setSort(az: Boolean) {
+        if (az == sortAz) return
+        sortAz = az
+        getSharedPreferences("library", MODE_PRIVATE).edit().putString("sort", if (az) "az" else "custom").apply()
+        refresh()
+    }
+
+    /** Menú de Ordenar: Personalizado / A-Z (la opción activa en acento y con marca). Mismo aspecto que las listas desplegables de la app. */
+    private fun showSortMenu(anchor: View) {
+        val l = LinearLayout(this)
+        l.orientation = LinearLayout.VERTICAL
+        l.background = UiKit.rect(this, getColor(R.color.sf2), 12, getColor(R.color.ln2))
+        val pw = PopupWindow(l, dp(210), ViewGroup.LayoutParams.WRAP_CONTENT, true)
+        pw.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        pw.elevation = dp(8).toFloat()
+        val hi = ThemeUtils.accentHi(this)
+        val labels = arrayOf("Personalizado", "A-Z")
+        for (i in labels.indices) {
+            val sel = (i == 1) == sortAz
+            val row = LinearLayout(this)
+            row.gravity = Gravity.CENTER_VERTICAL
+            row.setPadding(dp(18), dp(14), dp(14), dp(14))
+            UiKit.ripple(this, row, 8, 0)
+            row.addView(UiKit.text(this, labels[i], 15, if (sel) hi else getColor(R.color.ink)), LinearLayout.LayoutParams(0, -2, 1f))
+            if (sel) {
+                val ck = ImageView(this)
+                ck.setImageDrawable(Icons(Icons.CHECK, hi, false))
+                row.addView(ck, UiKit.box(this, 20))
+            }
+            row.setOnClickListener {
+                pw.dismiss()
+                setSort(i == 1)
+            }
+            l.addView(row)
+        }
+        pw.showAsDropDown(anchor, 0, 0, Gravity.END)
+    }
+
+    /** Menú de un elemento al mantener presionado sin arrastrar (carpeta: ícono y archivar; nota: favoritos, renombrar...). */
+    private fun openItemMenu(d: NoteStore.Item) {
+        if (d.folder) FolderMenu.show(this, d, { pickIcon(d.id) }) { refresh() } else options(d)
+    }
+
+    // ---------- Buscar ----------
+
+    private fun buildSearchBar(hi: Int): LinearLayout {
+        val sb = LinearLayout(this)
+        sb.gravity = Gravity.CENTER_VERTICAL
+        sb.setBackgroundColor(getColor(R.color.sf))
+        sb.setPadding(dp(8), 0, dp(8), 0)
+        sb.visibility = View.GONE
+        sb.addView(UiKit.iconBtn(this, Icons.BACK, hi, 48, 24) { closeSearch() }, UiKit.box(this, 48))
+        val et = EditText(this)
+        et.background = null
+        et.setSingleLine(true)
+        et.hint = "Buscar en todas las notas y carpetas"
+        et.setHintTextColor(getColor(R.color.mut))
+        et.setTextColor(getColor(R.color.ink))
+        et.textSize = 17f
+        et.typeface = FontManager.current(this)
+        et.imeOptions = EditorInfo.IME_ACTION_SEARCH
+        et.inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        et.setPadding(dp(8), 0, dp(8), 0)
+        et.setOnEditorActionListener { _, action, _ ->
+            if (action == EditorInfo.IME_ACTION_SEARCH) {
+                hideKeyboard()
+                true
+            } else false
+        }
+        et.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
+            override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: Editable?) = runSearch(s?.toString() ?: "")
+        })
+        searchField = et
+        sb.addView(et, LinearLayout.LayoutParams(0, -1, 1f))
+        val clear = UiKit.iconBtn(this, Icons.CLOSE, getColor(R.color.mut), 48, 20) { searchField.setText("") }
+        clear.visibility = View.GONE
+        searchClear = clear
+        sb.addView(clear, UiKit.box(this, 48))
+        return sb
+    }
+
+    /** La lista de resultados y su mensaje (ayuda / sin resultados) comparten el espacio de la cuadrícula; solo se ven al buscar. */
+    private fun buildResults(body: FrameLayout) {
+        resultsRv = RecyclerView(this)
+        resultsRv.layoutManager = LinearLayoutManager(this)
+        resultsRv.clipToPadding = false
+        resultsRv.setPadding(dp(16), dp(12), dp(16), dp(24))
+        resultsAdapter = ResultAdapter()
+        resultsRv.adapter = resultsAdapter
+        resultsRv.visibility = View.GONE
+        resultsRv.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+            override fun onScrollStateChanged(r: RecyclerView, state: Int) {
+                if (state == RecyclerView.SCROLL_STATE_DRAGGING) hideKeyboard()
+            }
+        })
+        body.addView(resultsRv, FrameLayout.LayoutParams(-1, -1))
+        emptyMsg = UiKit.text(this, "", 15, getColor(R.color.mut))
+        emptyMsg.gravity = Gravity.CENTER
+        emptyMsg.visibility = View.GONE
+        body.addView(emptyMsg, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+    }
+
+    private fun openSearch() {
+        if (searching) return
+        toggleMenu(false)
+        searching = true
+        buildSearchIndex()
+        topBar.visibility = View.GONE
+        searchBar.visibility = View.VISIBLE
+        rv.visibility = View.GONE
+        resultsRv.visibility = View.VISIBLE
+        fab.visibility = View.GONE
+        runSearch(searchField.text.toString())
+        searchField.post { showKeyboard(searchField) }
+    }
+
+    private fun closeSearch() {
+        if (!searching) return
+        searching = false
+        hideKeyboard()
+        searchField.clearFocus()
+        searchField.setText("")
+        hits.clear()
+        resultsAdapter.notifyDataSetChanged()
+        searchBar.visibility = View.GONE
+        topBar.visibility = View.VISIBLE
+        resultsRv.visibility = View.GONE
+        emptyMsg.visibility = View.GONE
+        rv.visibility = View.VISIBLE
+        fab.visibility = View.VISIBLE
+    }
+
+    private fun showKeyboard(v: View) {
+        v.requestFocus()
+        (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).showSoftInput(v, InputMethodManager.SHOW_IMPLICIT)
+    }
+
+    private fun hideKeyboard() {
+        val v = currentFocus ?: return
+        (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(v.windowToken, 0)
+    }
+
+    /**
+     * Todas las notas y carpetas VISIBLES de todas las categorías (las archivadas y lo que hay dentro de ellas no salen, igual que en la
+     * biblioteca), con su ubicación. Se arma al abrir la búsqueda y al volver a la pantalla; buscar después es solo comparar en memoria.
+     */
+    private fun buildSearchIndex() {
+        searchIndex.clear()
+        try {
+            val cats = CategoryStore.all(this)
+            val catName = HashMap<String, String>()
+            for (c in cats) catName[c.id] = c.nombre
+            val folders = NoteStore.foldersForMove(this)
+            val byId = folders.associateBy { it.id }
+            fun known(id: String) = if (catName.containsKey(id)) id else CategoryStore.DEFAULT_ID
+            // Categoría efectiva y ruta: la categoría es la de la carpeta de más arriba (la que determina dónde se ve en la biblioteca).
+            fun add(x: NoteStore.Item, own: String) {
+                val names = ArrayList<String>()
+                var cat = own
+                var p = x.parent
+                var guard = 0
+                while (p.isNotEmpty() && guard++ < 64) {
+                    val f = byId[p] ?: break
+                    names.add(0, f.name)
+                    cat = known(f.categoryId)
+                    p = f.parent
+                }
+                names.add(0, catName[cat] ?: CategoryStore.DEFAULT_NAME)
+                searchIndex.add(SearchEntry(x, cat, names.joinToString(" › "), FuzzySearch.fold(x.name)))
+            }
+            for (f in folders) add(f, known(f.categoryId))
+            for (c in cats) for (n in NoteStore.allNotes(this, c.id)) add(n, c.id)
+        } catch (e: Exception) {
+            searchIndex.clear() // si algo falla, la búsqueda queda vacía en vez de cerrar la app
+        }
+    }
+
+    private fun runSearch(raw: String) {
+        if (!searching) return
+        searchClear.visibility = if (raw.isEmpty()) View.GONE else View.VISIBLE
+        val q = FuzzySearch.prepare(raw)
+        hits.clear()
+        if (q.isNotEmpty()) {
+            for (e in searchIndex) {
+                val m = FuzzySearch.match(q, e.folded) ?: continue
+                hits.add(SearchHit(e, m.score, m.marks))
+            }
+            // De mayor a menor puntuación; a igualdad, el nombre más corto y luego alfabético.
+            hits.sortWith(compareByDescending<SearchHit> { it.score }.thenBy { it.e.item.name.length }.thenBy { it.e.folded })
+            while (hits.size > 200) hits.removeAt(hits.size - 1)
+        }
+        resultsAdapter.notifyDataSetChanged()
+        resultsRv.scrollToPosition(0)
+        when {
+            q.isEmpty() -> showEmptyMsg("Busca en todas las categorías y carpetas")
+            hits.isEmpty() -> showEmptyMsg("Sin resultados")
+            else -> emptyMsg.visibility = View.GONE
+        }
+    }
+
+    private fun showEmptyMsg(t: String) {
+        emptyMsg.text = t
+        emptyMsg.visibility = View.VISIBLE
+    }
+
+    /** Nota: se abre en el editor. Carpeta: se cierra la búsqueda y la biblioteca se coloca dentro de esa carpeta (en su categoría). */
+    private fun openHit(h: SearchHit) {
+        hideKeyboard()
+        val x = h.e.item
+        if (x.folder) {
+            categoryId = h.e.category
+            viewMode = ViewMode.MODO_CARPETAS
+            folderId = x.id
+            closeSearch()
+            refresh()
+        } else {
+            val i = Intent(this, EditorActivity::class.java)
+            i.putExtra("id", x.id)
+            startActivity(i)
+        }
+    }
+
+    /** El nombre con lo que coincidió resaltado (acento y negrita). */
+    private fun highlighted(name: String, marks: BooleanArray): CharSequence {
+        if (marks.none { it }) return name
+        val sp = SpannableString(name)
+        val hi = ThemeUtils.accentHi(this)
+        var i = 0
+        while (i < name.length && i < marks.size) {
+            if (marks[i]) {
+                var j = i
+                while (j < name.length && j < marks.size && marks[j]) j++
+                sp.setSpan(ForegroundColorSpan(hi), i, j, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                sp.setSpan(StyleSpan(Typeface.BOLD), i, j, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                i = j
+            } else i++
+        }
+        return sp
+    }
+
+    private inner class ResultAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+        override fun getItemCount(): Int = hits.size
+
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
+            val row = LinearLayout(this@MainActivity)
+            row.gravity = Gravity.CENTER_VERTICAL
+            row.setPadding(dp(14), dp(10), dp(14), dp(10))
+            UiKit.ripple(this@MainActivity, row, 12, getColor(R.color.sf))
+            val lp = RecyclerView.LayoutParams(-1, -2)
+            lp.bottomMargin = dp(6)
+            row.layoutParams = lp
+            val iv = ImageView(this@MainActivity)
+            row.addView(iv, UiKit.box(this@MainActivity, 28))
+            val tx = LinearLayout(this@MainActivity)
+            tx.orientation = LinearLayout.VERTICAL
+            val name = UiKit.text(this@MainActivity, "", 16, getColor(R.color.ink))
+            name.setSingleLine(true)
+            name.ellipsize = TextUtils.TruncateAt.END
+            val path = UiKit.text(this@MainActivity, "", 12, getColor(R.color.mut))
+            path.setSingleLine(true)
+            path.ellipsize = TextUtils.TruncateAt.END
+            tx.addView(name)
+            tx.addView(path)
+            val tp = LinearLayout.LayoutParams(0, -2, 1f)
+            tp.leftMargin = dp(14)
+            row.addView(tx, tp)
+            row.tag = ResultRow(iv, name, path)
+            return object : RecyclerView.ViewHolder(row) {}
+        }
+
+        override fun onBindViewHolder(h: RecyclerView.ViewHolder, position: Int) {
+            val hit = hits.getOrNull(position) ?: return
+            val r = h.itemView.tag as ResultRow
+            val x = hit.e.item
+            r.icon.setImageDrawable(
+                if (x.folder) Icons(Icons.FOLDER, ThemeUtils.accent(this@MainActivity), true)
+                else Icons(Icons.DOC, ThemeUtils.accentHi(this@MainActivity), false)
+            )
+            r.name.text = highlighted(x.name, hit.marks)
+            r.path.text = hit.e.path
+            h.itemView.setOnClickListener { openHit(hit) }
+        }
+    }
+
     // ---------- Datos ----------
 
     private fun refresh() {
@@ -450,13 +799,12 @@ class MainActivity : Activity() {
         if (viewMode != ViewMode.MODO_CARPETAS) folderId = ""
         if (folderId.isNotEmpty() && NoteStore.get(this, folderId) == null) folderId = ""
         items.clear()
-        items.addAll(
-            when (viewMode) {
-                ViewMode.MODO_CARPETAS -> NoteStore.children(this, folderId, categoryId)
-                ViewMode.MODO_TODAS_LAS_NOTAS -> NoteStore.allNotes(this, categoryId)
-                ViewMode.MODO_FAVORITOS -> NoteStore.favorites(this)
-            }
-        )
+        val list = when (viewMode) {
+            ViewMode.MODO_CARPETAS -> NoteStore.children(this, folderId, categoryId)
+            ViewMode.MODO_TODAS_LAS_NOTAS -> NoteStore.allNotes(this, categoryId)
+            ViewMode.MODO_FAVORITOS -> NoteStore.favorites(this)
+        }
+        items.addAll(if (sortAz) sortedAz(list) else list)
         adapter.notifyDataSetChanged()
         buildCrumb()
         drawerPanel.refresh()
@@ -509,7 +857,7 @@ class MainActivity : Activity() {
         override fun isItemViewSwipeEnabled(): Boolean = false
 
         override fun getMovementFlags(rv: RecyclerView, vh: RecyclerView.ViewHolder): Int =
-            if (vh.itemViewType == 0 || viewMode != ViewMode.MODO_CARPETAS) 0
+            if (vh.itemViewType == 0 || viewMode != ViewMode.MODO_CARPETAS || sortAz) 0
             else makeMovementFlags(
                 ItemTouchHelper.UP or ItemTouchHelper.DOWN or ItemTouchHelper.LEFT or ItemTouchHelper.RIGHT, 0
             )
@@ -766,9 +1114,9 @@ class MainActivity : Activity() {
                 }
             }
             h.itemView.setOnLongClickListener { _ ->
-                if (viewMode != ViewMode.MODO_CARPETAS) {
-                    // Listas planas: no se reordena; el toque largo abre las opciones de la nota.
-                    options(it)
+                if (viewMode != ViewMode.MODO_CARPETAS || sortAz) {
+                    // Listas planas y orden A-Z: no se reordena; el toque largo abre directamente el menú del elemento.
+                    openItemMenu(it)
                     return@setOnLongClickListener true
                 }
                 moved = false
