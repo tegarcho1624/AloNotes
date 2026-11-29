@@ -37,15 +37,10 @@ import kotlin.math.sin
 /**
  * Selector de color del lápiz: círculo cromático + barra de valor + código HEX (misma validación
  * que el HEX del acento, ThemeUtils.parseHex) + paleta de hasta 14 colores guardados (PenStore).
- * Lo usan los colores del lápiz, del texto y de las formas, el color de las hojas nuevas y el de acento (Ajustes). Por sí solo no toca el
- * acento de la app. Con [onAccept] muestra un botón "Aceptar" que entrega el color elegido y cierra el selector (para quien no puede aplicar el
- * color en vivo: el acento recrea la pantalla); sin él (lo normal) no hay botón y todo funciona como siempre.
+ * Solo se usa para los colores del lápiz; no toca el acento de la app.
  */
 internal object ColorPicker {
-    fun show(
-        a: Activity, anchor: View, initial: Int, onChange: (Int) -> Unit, onDismiss: () -> Unit,
-        onAccept: ((Int) -> Unit)? = null
-    ) {
+    fun show(a: Activity, anchor: View, initial: Int, onChange: (Int) -> Unit, onDismiss: () -> Unit) {
         fun dp(v: Number) = UiKit.dp(a, v)
         val ln2 = a.getColor(R.color.ln2)
         val mut = a.getColor(R.color.mut)
@@ -154,17 +149,6 @@ internal object ColorPicker {
         val hp = LinearLayout.LayoutParams(wheelSize, -2)
         hp.topMargin = dp(10)
         left.addView(hr, hp)
-        if (onAccept != null) {
-            val okBtn = UiKit.btn(a, "Aceptar", ThemeUtils.accent(a))
-            okBtn.gravity = Gravity.CENTER
-            okBtn.setOnClickListener {
-                onAccept(Color.HSVToColor(hsv) or 0xFF000000.toInt())
-                pwr?.dismiss()
-            }
-            val ap = LinearLayout.LayoutParams(wheelSize, -2)
-            ap.topMargin = dp(10)
-            left.addView(okBtn, ap)
-        }
         root.addView(left)
 
         // Columna derecha: colores guardados en 14 espacios fijos (2 × 7).

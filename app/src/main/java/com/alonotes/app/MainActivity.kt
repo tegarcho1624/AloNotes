@@ -214,10 +214,18 @@ class MainActivity : Activity() {
             return
         }
         bgLayer.refresh()
+        // Antes de refresh(): si una miniatura termina justo ahora, o ya está en disco o llega este aviso (nunca se pierde).
+        ThumbnailGenerator.onUpdated = { id ->
+            if (!isFinishing && ::adapter.isInitialized) {
+                val pos = items.indexOfFirst { it.id == id }
+                if (pos >= 0) adapter.notifyItemChanged(pos + off())
+            }
+        }
         refresh()
     }
 
     override fun onPause() {
+        ThumbnailGenerator.onUpdated = null
         bgLayer.pause()
         super.onPause()
     }
@@ -716,12 +724,36 @@ class MainActivity : Activity() {
                 }
                 val page = FrameLayout(this@MainActivity)
                 page.background = UiKit.rect(this@MainActivity, bg, 4, getColor(R.color.ln2))
-                val n = UiKit.text(this@MainActivity, it.pages.length().toString() + " pág.", 11, 0xFF777777.toInt())
-                page.addView(n, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
-                v.thumb.addView(
-                    page,
-                    FrameLayout.LayoutParams(dp(if (land) 150 else 82), dp(if (land) 100 else 112), Gravity.CENTER)
-                )
+                val tbm = ThumbnailGenerator.load(this@MainActivity, it.id)
+                if (tbm != null) {
+                    // Miniatura real de la primera hoja: la tarjeta toma su proporción (máx. 150 x 112 dp), así centerCrop no recorta nada.
+                    val ar = tbm.width.toFloat() / tbm.height.toFloat()
+                    var wDp = 150f
+                    var hDp = wDp / ar
+                    if (hDp > 112f) {
+                        hDp = 112f
+                        wDp = hDp * ar
+                    }
+                    page.setPadding(dp(1), dp(1), dp(1), dp(1))
+                    val iv = ImageView(this@MainActivity)
+                    iv.scaleType = ImageView.ScaleType.CENTER_CROP
+                    iv.setImageBitmap(tbm)
+                    iv.clipToOutline = true
+                    iv.outlineProvider = object : ViewOutlineProvider() {
+                        override fun getOutline(view: View, o: Outline) {
+                            o.setRoundRect(0, 0, view.width, view.height, dp(3).toFloat())
+                        }
+                    }
+                    page.addView(iv, FrameLayout.LayoutParams(-1, -1))
+                    v.thumb.addView(page, FrameLayout.LayoutParams(dp(wDp), dp(hDp), Gravity.CENTER))
+                } else {
+                    val n = UiKit.text(this@MainActivity, it.pages.length().toString() + " pág.", 11, 0xFF777777.toInt())
+                    page.addView(n, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+                    v.thumb.addView(
+                        page,
+                        FrameLayout.LayoutParams(dp(if (land) 150 else 82), dp(if (land) 100 else 112), Gravity.CENTER)
+                    )
+                }
             }
             h.itemView.setOnClickListener { _ ->
                 if (it.folder) {

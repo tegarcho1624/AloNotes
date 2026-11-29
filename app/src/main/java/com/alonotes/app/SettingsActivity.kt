@@ -25,7 +25,7 @@ import java.util.Locale
 
 /**
  * Ajustes (la tuerca). Navegación propia por pilas de rutas, como el NavHost de AloTube:
- * MENU › APPEARANCE › (BACKGROUNDS | FONTS | color de acento con el selector completo) y ARCHIVED.
+ * MENU › APPEARANCE › (BACKGROUNDS | FONTS | color de acento y HEX) y ARCHIVED.
  * Cambiar acento o fuente recrea la Activity; la pila se conserva. Fondo propio (BgScope.SETTINGS).
  */
 class SettingsActivity : Activity() {
@@ -204,7 +204,7 @@ class SettingsActivity : Activity() {
         val all = ArrayList<Int?>()
         for (c in ThemeUtils.ACCENT_COLORS) all.add(c)
         for (c in ThemeUtils.customs(this)) all.add(c)
-        all.add(null) // "+": agregar un color propio con el selector completo
+        all.add(null) // "+" HEX
         val wrap = LinearLayout(this)
         wrap.orientation = LinearLayout.VERTICAL
         wrap.setPadding(dp(14), 0, dp(14), 0)
@@ -214,8 +214,7 @@ class SettingsActivity : Activity() {
                 val sp = UiKit.box(this, 44)
                 sp.setMargins(dp(5), dp(5), dp(5), dp(5))
                 if (color == null) {
-                    val plus = UiKit.iconBtn(this, Icons.PLUS, getColor(R.color.mut), 44, 22)
-                    plus.setOnClickListener { addAccentColor(plus) }
+                    val plus = UiKit.iconBtn(this, Icons.PLUS, getColor(R.color.mut), 44, 22) { hexDialog() }
                     plus.background = UiKit.oval(this, 0, getColor(R.color.ln2), 1.5f)
                     rowL.addView(plus, sp)
                 } else {
@@ -242,17 +241,56 @@ class SettingsActivity : Activity() {
         return wrap
     }
 
-    /**
-     * Añade un color propio: abre el MISMO selector completo del lápiz (círculo cromático, barra de valor, HEX, gotero y colores guardados),
-     * anclado al botón +, con un botón "Aceptar". Al aceptar, el color se guarda en la lista de colores propios del tema (el más nuevo primero,
-     * máx. 12) y se aplica como acento al instante: la pantalla se recrea con el tema nuevo (barras, botones y demás). Cerrar el selector sin
-     * aceptar no cambia nada. (En Ajustes no hay hoja que mirar: el gotero avisa "Próximamente".)
-     */
-    private fun addAccentColor(anchor: View) {
-        ColorPicker.show(this, anchor, ThemeUtils.accent(this), { }, { }) { c ->
-            ThemeUtils.addCustom(this, c)
-            recreate()
+    /** Añade un color propio por código HEX (#RRGGBB). */
+    private fun hexDialog() {
+        val l = UiKit.vbox(this, 22)
+        l.addView(UiKit.text(this, "Color HEX", 18, getColor(R.color.ink)))
+        val r = LinearLayout(this)
+        r.gravity = Gravity.CENTER_VERTICAL
+        val prev = View(this)
+        prev.background = UiKit.oval(this, ThemeUtils.accent(this), getColor(R.color.ln2), 1)
+        val pp = UiKit.box(this, 40)
+        pp.rightMargin = dp(14)
+        r.addView(prev, pp)
+        val e = EditText(this)
+        e.setSingleLine(true)
+        e.hint = "#RRGGBB"
+        e.setHintTextColor(getColor(R.color.mut))
+        e.setTextColor(getColor(R.color.ink))
+        e.typeface = FontManager.current(this)
+        e.filters = arrayOf(InputFilter.LengthFilter(7))
+        e.backgroundTintList = ColorStateList.valueOf(ThemeUtils.accent(this))
+        e.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                ThemeUtils.parseHex(s?.toString() ?: "")?.let {
+                    prev.background = UiKit.oval(this@SettingsActivity, it, getColor(R.color.ln2), 1)
+                }
+            }
+        })
+        r.addView(e, LinearLayout.LayoutParams(0, -2, 1f))
+        val rp = LinearLayout.LayoutParams(-1, -2)
+        rp.topMargin = dp(14)
+        rp.bottomMargin = dp(18)
+        l.addView(r, rp)
+        val ref = DlgRef()
+        val no = UiKit.btn(this, "Cancelar", getColor(R.color.mut))
+        val yes = UiKit.btn(this, "Añadir", ThemeUtils.accent(this))
+        no.setOnClickListener { ref.dismiss() }
+        yes.setOnClickListener {
+            val c = ThemeUtils.parseHex(e.text.toString())
+            if (c == null) {
+                toast("Código HEX no válido")
+            } else {
+                ref.dismiss()
+                ThemeUtils.addCustom(this, c)
+                recreate()
+            }
         }
+        l.addView(UiKit.buttons(this, no, yes))
+        ref.d = UiKit.show(this, l, false)
+        e.requestFocus()
     }
 
     private fun fonts(): View {

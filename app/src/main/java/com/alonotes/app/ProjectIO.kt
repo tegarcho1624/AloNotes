@@ -144,7 +144,9 @@ internal object ProjectIO {
             }
 
             // Al final, la nota en la lista (nada se ve hasta que todo lo demás está en su sitio)
-            return NoteStore.addImported(c, id, parent, name, category, favorite, pages)
+            val made = NoteStore.addImported(c, id, parent, name, category, favorite, pages)
+            ThumbnailGenerator.request(c, id) // miniatura de la nota importada (en segundo plano; no puede fallar la importación)
+            return made
         } catch (e: InvalidProject) {
             undo(c, newId)
             throw e
@@ -203,6 +205,7 @@ internal object ProjectIO {
                 c, id, src.parent, src.name + " (Copia)", src.categoryId, false, JSONArray(src.pages.toString())
             )
             ok = true
+            ThumbnailGenerator.copyOrRequest(c, src.id, id) // la copia tiene la misma primera hoja: se copia la miniatura (o se genera)
             return made
         } finally {
             if (!ok) undo(c, id)

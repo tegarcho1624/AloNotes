@@ -206,6 +206,7 @@ class EditorActivity : Activity() {
         viewport.finishText() // un texto a medio escribir se guarda
         if (::bgLayer.isInitialized) bgLayer.pause()
         super.onPause()
+        ThumbnailGenerator.request(this, docId) // miniatura de la biblioteca: se dibuja en un hilo aparte, solo si cambió algo
     }
 
     // ---------- Barra ----------

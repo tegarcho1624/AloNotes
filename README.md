@@ -494,13 +494,19 @@ el ícono del launcher (color fijo).
   favorita. Antes de copiar se fuerza a disco lo pendiente de trazos y capas. Si algo falla se deshace lo creado (`undo`) y la lista no cambia. Corre en un hilo con Toast "Duplicando…". La copia es independiente: no comparte ningún archivo con la original.
 - La exportación e importación .alont no cambiaron (las funciones comunes solo se reutilizan).
 
-## Color de acento con el selector completo (v0.36.0)
-- **Ajustes -> Apariencia -> Color de acento:** el botón + ya no abre el cuadro de solo HEX (`hexDialog` se eliminó): abre el MISMO selector del lápiz (`ColorPicker.show`: círculo cromático, barra de valor, HEX, gotero y colores guardados), anclado al botón.
-- **Aceptar:** `ColorPicker.show` tiene un parámetro nuevo opcional `onAccept` (sin él, todo igual que antes para el lápiz, el texto, las formas y las hojas nuevas): muestra un botón "Aceptar" bajo la rueda que entrega el color elegido y cierra el selector.
-  El acento no se puede aplicar en vivo (cambiarlo recrea la pantalla), por eso necesita ese botón; cerrar el selector sin aceptar no cambia nada.
-- **Guardado y aplicación:** `ThemeUtils.addCustom` guarda el color en la lista de colores propios del tema (clave `accent_custom` de `SharedPreferences "settings"`, el más nuevo primero, máx. 12, sin repetidos) y lo activa; `recreate()` aplica el
-  tema nuevo al instante (barras, botones y demás). El color aparece como un círculo más en la cuadrícula; mantener pulsado un color propio para quitarlo sigue igual.
-- Los colores guardados de la derecha del selector son los mismos del lápiz (`PenStore`). En Ajustes no hay hoja que mirar, así que el gotero avisa "Próximamente".
+## Miniaturas reales en la biblioteca (v0.36.0)
+- Las notas de la biblioteca muestran una vista previa de su **primera hoja** (color, patrón, imagen de fondo, y por capa visible: imágenes, textos y trazos, con la opacidad y el modo de fusión de la capa).
+  Si una nota aún no tiene miniatura se ve la tarjeta de antes (color de la hoja y "N pág.").
+- **`ThumbnailGenerator.kt` (nuevo):** guarda un PNG (lado mayor 420 px) en `filesDir/thumbnails/<idNota>.png`. Se dibuja en un hilo aparte leyendo la nota **desde el disco**
+  (`StrokeStore.load` + `LayerRepository.applyTo`, como el gestor de páginas), con objetos propios: no comparte nada con el editor ni toca `PageViewport`. Se escribe a un `.tmp` y se renombra.
+  Las imágenes se decodifican ahí mismo (sin la caché de `ImageUtil`) y se liberan.
+- **Cuándo se genera:** `EditorActivity.onPause` pide `ThumbnailGenerator.request(id)`. Solo se dibuja si la miniatura no existe o es MÁS VIEJA que `strokes/<id>.bin`, `layers/<id>.json` o la fecha de la nota
+  (si no, no hace nada). Antes de leer espera a las escrituras pendientes (`flush`).
+- **Actualización:** `MainActivity` pone `ThumbnailGenerator.onUpdated` en `onResume` (antes de `refresh()`) y lo quita en `onPause`; cuando una miniatura termina, solo se redibuja esa tarjeta.
+  La tarjeta decodifica el PNG con `BitmapFactory.decodeFile` (caché en memoria por nota y fecha del archivo) y se ajusta a la proporción de la hoja (máx. 150 x 112 dp) con `CENTER_CROP`.
+- **Mantenimiento:** `NoteStore.delete` borra la miniatura; `ProjectIO.duplicate` copia la miniatura de la original si está al día (si no, la genera) y `ProjectIO.import` pide la de la nota importada.
+  El formato `.alont` no cambia (no lleva miniatura).
+- **No cambia:** datos de notas, trazos, capas, imágenes, carpetas, fondos y todo el dibujo del editor.
 
 ## Compilar
 Sube el proyecto a GitHub: el workflow `.github/workflows/build.yml` (Build APK, JDK 17, Gradle 8.9)

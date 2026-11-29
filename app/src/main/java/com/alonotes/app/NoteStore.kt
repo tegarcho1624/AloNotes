@@ -274,6 +274,7 @@ internal object NoteStore {
             FolderIconStore.remove(c, g)
             StrokeStore.delete(c, g)
             LayerRepository.delete(c, g)
+            ThumbnailGenerator.delete(c, g)
             try {
                 File(c.filesDir, "images/" + g).deleteRecursively()
             } catch (ignored: Exception) {
