@@ -27,6 +27,8 @@ internal class InvalidProject(msg: String) : Exception(msg)
  *   images/        la carpeta de imágenes de esa nota (filesDir/images/<id>/: fotos, stickers pegados e imágenes de fondo).
  * Faltan layers.json, strokes.bin e images/ en una nota sin dibujos ni imágenes; note.json es obligatorio.
  *
+ * Duplicar una nota usa la misma maquinaria (ver [duplicate]): copia sus archivos con nombres e ids nuevos y corrige los enlaces a sí misma.
+ *
  * Al importar, la nota recibe un id NUEVO y todos sus archivos de imagen y los ids de sus imágenes y textos también, y se corrigen los
  * enlaces internos de la nota a sí misma: así nunca sobrescribe una nota que ya exista (aunque venga de una copia de seguridad o de otra
  * tablet). Todo se prepara primero; si algo falla se deshace lo hecho y la lista de notas no cambia.
@@ -155,6 +157,55 @@ internal object ProjectIO {
             } catch (ignored: Exception) {
                 // La carpeta temporal está en la caché: Android la limpia.
             }
+        }
+    }
+
+    /**
+     * Duplicar: crea una copia EXACTA e independiente de la nota [src] ("<nombre> (Copia)", en la misma carpeta y categoría). Id nuevo para la
+     * nota; cada imagen (también las de fondo) copiada con nombre nuevo a images/<idNuevo>/; el JSON de capas reescrito (nombres de imagen nuevos,
+     * ids nuevos para imágenes y textos); el archivo de trazos copiado; las hojas copiadas (otro JSON, no el mismo objeto) y los enlaces internos
+     * de la nota a sus propias hojas ("idViejo|hoja"), en imágenes, textos y trazos, apuntando a las hojas de la copia. Así dibujar en la copia no
+     * toca la original. Si algo falla se deshace lo creado y se lanza la excepción (la lista no cambia). La copia no es favorita.
+     */
+    fun duplicate(c: Context, src: NoteStore.Item): NoteStore.Item {
+        StrokeStore.flush() // lo que aún se esté escribiendo, a disco, antes de copiar
+        LayerRepository.flush()
+        val id = UUID.randomUUID().toString()
+        var ok = false
+        try {
+            val names = HashMap<String, String>()
+            val imgSrc = File(c.filesDir, "images/" + src.id)
+            if (imgSrc.isDirectory) {
+                val dst = File(c.filesDir, "images/$id")
+                dst.mkdirs()
+                imgSrc.listFiles()?.forEach { f ->
+                    if (!f.isFile) return@forEach
+                    val ext = f.extension
+                    val nn = UUID.randomUUID().toString() + if (ext.isEmpty()) "" else ".$ext"
+                    f.copyTo(File(dst, nn), true)
+                    names[f.name] = nn
+                }
+            }
+            val layers = LayerRepository.pathOf(c, src.id)
+            if (layers.isFile) {
+                val dst = LayerRepository.pathOf(c, id)
+                dst.parentFile?.mkdirs()
+                dst.writeText(remapLayers(layers.readText(Charsets.UTF_8), src.id, id, names), Charsets.UTF_8)
+            }
+            val bin = StrokeStore.pathOf(c, src.id)
+            if (bin.isFile) {
+                val dst = StrokeStore.pathOf(c, id)
+                dst.parentFile?.mkdirs()
+                bin.copyTo(dst, true)
+                remapStrokeLinks(c, src.id, id)
+            }
+            val made = NoteStore.addImported(
+                c, id, src.parent, src.name + " (Copia)", src.categoryId, false, JSONArray(src.pages.toString())
+            )
+            ok = true
+            return made
+        } finally {
+            if (!ok) undo(c, id)
         }
     }
 

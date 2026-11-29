@@ -224,6 +224,31 @@ internal object NoteStore {
         return it
     }
 
+    /** Categoría efectiva de un elemento (si la guardada ya no existe, la por defecto). */
+    fun effectiveCategory(c: Context, x: Item): String = catOf(x, CategoryStore.ids(c))
+
+    /** Carpetas a las que se puede mover una nota: todas, de cualquier categoría y nivel, menos las archivadas y las que están dentro de una. */
+    fun foldersForMove(c: Context): List<Item> {
+        val items = load(c)
+        val byId = items.associateBy { it.id }
+        val arch = ArchiveStore.ids(c)
+        return items.filter { it.folder && !arch.contains(it.id) && !underArchived(it, byId, arch) }
+    }
+
+    /**
+     * Mueve la nota [id] a la carpeta [parent] ("" = raíz de la categoría) de la categoría [category]: cambia su carpeta (parent) y su
+     * categoría (categoryId) y guarda. No toca la fecha, el nombre, las hojas ni los archivos de la nota. false si no es una nota.
+     */
+    @Synchronized
+    fun move(c: Context, id: String, parent: String, category: String): Boolean {
+        val all = load(c)
+        val x = all.firstOrNull { it.id == id && !it.folder } ?: return false
+        x.parent = parent
+        x.categoryId = category
+        save(c, all)
+        return true
+    }
+
     @Synchronized
     fun rename(c: Context, id: String, name: String) {
         val all = load(c)

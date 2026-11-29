@@ -14,6 +14,7 @@ import android.widget.Toast
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.ItemTouchHelper
@@ -252,6 +253,88 @@ class MainActivity : Activity() {
             FolderMenu.applyIcon(this, id, uri) { refresh() }
         }
         pendingIconFolder = null
+    }
+
+    // ---------- Mover y duplicar notas ----------
+
+    /**
+     * Mover: lista de destinos (cada categoría y cada carpeta, de cualquier categoría y nivel, con sangría según la carpeta madre) sin la
+     * ubicación actual de la nota. Al elegir uno se cambia la carpeta y la categoría de la nota, se guarda y se refresca la pantalla.
+     */
+    private fun showMoveDialog(note: NoteStore.Item) {
+        val ink = getColor(R.color.ink)
+        val curParent = note.parent
+        val curCat = NoteStore.effectiveCategory(this, note)
+        val folders = NoteStore.foldersForMove(this)
+        val byParent = HashMap<String, MutableList<NoteStore.Item>>()
+        for (f in folders) byParent.getOrPut(f.parent) { ArrayList() }.add(f)
+        for (v in byParent.values) v.sortBy { it.name.lowercase() }
+        val ref = DlgRef()
+        val rows = LinearLayout(this)
+        rows.orientation = LinearLayout.VERTICAL
+        var count = 0
+
+        fun addRow(icon: Int, label: String, depth: Int, color: Int, category: String, parent: String) {
+            val r = UiKit.sheetRow(this, icon, label, color, ref) {
+                if (NoteStore.move(this, note.id, parent, category)) {
+                    refresh()
+                    Toast.makeText(this, "Nota movida a «" + label + "»", Toast.LENGTH_SHORT).show()
+                }
+            }
+            r.setPadding(r.paddingLeft + dp(18 * depth), r.paddingTop, r.paddingRight, r.paddingBottom)
+            rows.addView(r)
+            count++
+        }
+
+        fun addFolders(parent: String, category: String, depth: Int) {
+            for (f in byParent[parent].orEmpty()) {
+                if (parent.isEmpty() && NoteStore.effectiveCategory(this, f) != category) continue
+                if (f.id != curParent) addRow(Icons.FOLDER, f.name, depth, ink, category, f.id) // la ubicación actual no se muestra
+                addFolders(f.id, category, depth + 1)
+            }
+        }
+
+        for (cat in CategoryStore.all(this)) {
+            if (!(curParent.isEmpty() && curCat == cat.id)) addRow(Icons.FOLDER, cat.nombre, 0, ThemeUtils.accentHi(this), cat.id, "")
+            addFolders("", cat.id, 1)
+        }
+        if (count == 0) {
+            Toast.makeText(this, "No hay otro destino", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val l = UiKit.vbox(this, 12)
+        val title = UiKit.text(this, "Mover «" + note.name + "» a…", 17, ink)
+        title.setSingleLine(true)
+        title.ellipsize = TextUtils.TruncateAt.END
+        title.setPadding(dp(14), dp(8), dp(14), dp(8))
+        l.addView(title)
+        val scroll = ScrollView(this)
+        scroll.addView(rows)
+        val h = minOf(count * dp(52) + dp(8), (resources.displayMetrics.heightPixels * 0.6f).toInt())
+        l.addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, h))
+        ref.d = UiKit.show(this, l, true)
+    }
+
+    /**
+     * Duplicar: copia exacta e independiente de la nota ("<nombre> (Copia)"), con la misma maquinaria del importador de proyectos
+     * ([ProjectIO.duplicate]): id nuevo, archivos copiados con nombres nuevos y enlaces a sus propias hojas corregidos.
+     */
+    private fun duplicateNote(note: NoteStore.Item) {
+        Toast.makeText(this, "Duplicando…", Toast.LENGTH_SHORT).show()
+        Thread {
+            var ok = false
+            try {
+                ProjectIO.duplicate(this, note)
+                ok = true
+            } catch (e: Exception) {
+                ok = false
+            }
+            runOnUiThread {
+                if (isFinishing) return@runOnUiThread
+                if (ok) refresh()
+                Toast.makeText(this, if (ok) "Nota duplicada" else "No se pudo duplicar la nota", Toast.LENGTH_SHORT).show()
+            }
+        }.start()
     }
 
     // ---------- Exportar e importar proyectos (.alont) ----------
@@ -566,8 +649,8 @@ class MainActivity : Activity() {
                 refresh()
             }
         })
-        l.addView(UiKit.sheetRow(this, Icons.FOLDER, "Mover", ink, ref) { UiKit.soon(this) })
-        l.addView(UiKit.sheetRow(this, Icons.DOC, "Duplicar", ink, ref) { UiKit.soon(this) })
+        l.addView(UiKit.sheetRow(this, Icons.FOLDER, "Mover", ink, ref) { if (it.folder) UiKit.soon(this) else showMoveDialog(it) })
+        l.addView(UiKit.sheetRow(this, Icons.DOC, "Duplicar", ink, ref) { if (it.folder) UiKit.soon(this) else duplicateNote(it) })
         if (!it.folder) l.addView(UiKit.sheetRow(this, Icons.ARROW_UP, "Exportar proyecto", ink, ref) { startExport(it) })
         l.addView(UiKit.sheetRow(this, Icons.CLOSE, "Eliminar", getColor(R.color.danger), ref) {
             val extra = if (it.folder) " Se borrará todo su contenido." else ""

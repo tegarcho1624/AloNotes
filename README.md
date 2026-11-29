@@ -484,6 +484,16 @@ el ícono del launcher (color fijo).
   porque los trazos se guardan con coordenadas de 0 a 655 mm (fuera del rango, el aviso no deja crear). `NoteStore.pageSize(pg)` calcula el tamaño de cualquier hoja ("d":"C" con "w" y "h"); lo usan el editor y el gestor de hojas.
   `PageViewport.Spec` ahora lleva `pattern`.
 
+## Mover y duplicar notas (v0.35.0)
+- **Mover** (menú de una NOTA; en carpetas sigue "Próximamente"): diálogo con todas las categorías (la raíz de cada una) y todas las carpetas (de cualquier categoría y nivel, con sangría según su carpeta madre; sin las archivadas ni las que están
+  dentro de una), SIN la ubicación actual de la nota (si está en la raíz de una categoría no sale esa categoría; si está en una carpeta, no sale esa carpeta). Al elegir, `NoteStore.move` cambia `parent` (carpeta) y `categoryId` (la de la carpeta destino, o la
+  categoría elegida con carpeta "") y guarda; `refresh()` hace que la nota desaparezca de donde estaba y aparezca en el destino, con un Toast. No cambia fecha, nombre, hojas ni archivos. El orden manual (`OrderStore`) no se toca: la nota llega al final
+  del destino y el id viejo que quede en el orden de origen se ignora.
+- **Duplicar** (notas): `ProjectIO.duplicate` reutiliza la maquinaria del importador: id nuevo; cada imagen (también las de fondo) copiada con nombre nuevo a `images/<idNuevo>/`; JSON de capas reescrito (`remapLayers`: nombres nuevos, ids nuevos de imágenes y textos);
+  archivo de trazos copiado; hojas copiadas como JSON nuevo; y los enlaces internos a las propias hojas ("idViejo|hoja"), en imágenes, textos y trazos (`remapStrokeLinks`), ahora apuntan a la copia. Nombre "<original> (Copia)" en la misma carpeta y categoría, no
+  favorita. Antes de copiar se fuerza a disco lo pendiente de trazos y capas. Si algo falla se deshace lo creado (`undo`) y la lista no cambia. Corre en un hilo con Toast "Duplicando…". La copia es independiente: no comparte ningún archivo con la original.
+- La exportación e importación .alont no cambiaron (las funciones comunes solo se reutilizan).
+
 ## Compilar
 Sube el proyecto a GitHub: el workflow `.github/workflows/build.yml` (Build APK, JDK 17, Gradle 8.9)
 genera el APK en la pestaña Actions → artefacto `AloNotes-debug`.
