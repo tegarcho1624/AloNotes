@@ -494,6 +494,14 @@ el ícono del launcher (color fijo).
   favorita. Antes de copiar se fuerza a disco lo pendiente de trazos y capas. Si algo falla se deshace lo creado (`undo`) y la lista no cambia. Corre en un hilo con Toast "Duplicando…". La copia es independiente: no comparte ningún archivo con la original.
 - La exportación e importación .alont no cambiaron (las funciones comunes solo se reutilizan).
 
+## Color de acento con el selector completo (v0.36.0)
+- **Ajustes -> Apariencia -> Color de acento:** el botón + ya no abre el cuadro de solo HEX (`hexDialog` se eliminó): abre el MISMO selector del lápiz (`ColorPicker.show`: círculo cromático, barra de valor, HEX, gotero y colores guardados), anclado al botón.
+- **Aceptar:** `ColorPicker.show` tiene un parámetro nuevo opcional `onAccept` (sin él, todo igual que antes para el lápiz, el texto, las formas y las hojas nuevas): muestra un botón "Aceptar" bajo la rueda que entrega el color elegido y cierra el selector.
+  El acento no se puede aplicar en vivo (cambiarlo recrea la pantalla), por eso necesita ese botón; cerrar el selector sin aceptar no cambia nada.
+- **Guardado y aplicación:** `ThemeUtils.addCustom` guarda el color en la lista de colores propios del tema (clave `accent_custom` de `SharedPreferences "settings"`, el más nuevo primero, máx. 12, sin repetidos) y lo activa; `recreate()` aplica el
+  tema nuevo al instante (barras, botones y demás). El color aparece como un círculo más en la cuadrícula; mantener pulsado un color propio para quitarlo sigue igual.
+- Los colores guardados de la derecha del selector son los mismos del lápiz (`PenStore`). En Ajustes no hay hoja que mirar, así que el gotero avisa "Próximamente".
+
 ## Compilar
 Sube el proyecto a GitHub: el workflow `.github/workflows/build.yml` (Build APK, JDK 17, Gradle 8.9)
 genera el APK en la pestaña Actions → artefacto `AloNotes-debug`.
