@@ -4,16 +4,43 @@ import android.content.Context
 import android.net.Uri
 import java.io.File
 
-/** Pantallas que pueden tener fondo propio (como BgScope de AloTube). */
-internal enum class BgScope(val key: String, val label: String) {
-    LIBRARY("library", "Mis notas"),
-    EDITOR("editor", "Editor"),
-    SETTINGS("settings", "Ajustes")
+/**
+ * A qué pertenece un fondo de interfaz: [key] es la clave en SharedPreferences "backgrounds" (y el prefijo de sus archivos) y [label] el
+ * nombre que se ve en Ajustes. Hay fijos ([SETTINGS], [DRAWER]) y dinámicos: uno por categoría ([category]) y uno por nota ([note]).
+ * Dos [BgScope] son el mismo si tienen la misma clave.
+ */
+internal class BgScope private constructor(val key: String, val label: String) {
+    override fun equals(other: Any?): Boolean = other is BgScope && other.key == key
+    override fun hashCode(): Int = key.hashCode()
+
+    companion object {
+        /** Biblioteca de la categoría por defecto ("Mis notas"). Conserva su clave de siempre, así el fondo que ya estaba puesto se mantiene. */
+        val LIBRARY = BgScope("library", CategoryStore.DEFAULT_NAME)
+
+        /** Antiguo fondo único del editor: ya no se usa (cada nota tiene el suyo, ver [note]); sus datos se dejan como están. */
+        val EDITOR = BgScope("editor", "Editor")
+        val SETTINGS = BgScope("settings", "Ajustes")
+
+        /** El menú lateral. */
+        val DRAWER = BgScope("drawer", "Menú lateral")
+
+        /** Fondo de la biblioteca de la categoría [id] (por categoría, no global). [name] es solo para mostrarla. */
+        fun category(id: String, name: String = ""): BgScope =
+            if (id == CategoryStore.DEFAULT_ID) BgScope("library", name.ifEmpty { CategoryStore.DEFAULT_NAME })
+            else BgScope("cat_$id", name)
+
+        /** Fondo del editor para la nota [id]. [name] es solo para mostrarla. */
+        fun note(id: String, name: String = ""): BgScope = BgScope("note_$id", name)
+
+        /** Para recuperar un ámbito guardado (clave y nombre). */
+        fun of(key: String, label: String): BgScope = BgScope(key, label)
+    }
 }
 
 /**
- * Fondos. SharedPreferences "backgrounds": "<pantalla>" = ruta, "<pantalla>_type" = image|video,
- * "<pantalla>_scale" = Crop|FillBounds|Fit. Archivos copiados a filesDir/backgrounds/
+ * Fondos. SharedPreferences "backgrounds": "<clave>" = ruta, "<clave>_type" = image|video,
+ * "<clave>_scale" = Crop|FillBounds|Fit, donde <clave> es [BgScope.key]: "library" (categoría Mis notas), "cat_<idCategoria>",
+ * "note_<idNota>", "drawer" (menú lateral) y "settings". Archivos copiados a filesDir/backgrounds/
  * (imagen ≤ 1920 px, JPEG 90; video tal cual). Ruta que ya no existe => sin fondo.
  */
 internal object BackgroundStore {
@@ -61,6 +88,13 @@ internal object BackgroundStore {
     fun remove(c: Context, s: BgScope) {
         val old = sp(c).getString(s.key, null)
         sp(c).edit().remove(s.key).remove(s.key + "_type").apply()
+        if (old != null) File(old).delete()
+    }
+
+    /** Como [remove] pero también olvida el ajuste de escala: para cuando lo que tenía el fondo (una nota o categoría) deja de existir. */
+    fun forget(c: Context, s: BgScope) {
+        val old = sp(c).getString(s.key, null)
+        sp(c).edit().remove(s.key).remove(s.key + "_type").remove(s.key + "_scale").apply()
         if (old != null) File(old).delete()
     }
 }

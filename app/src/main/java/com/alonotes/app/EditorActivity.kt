@@ -76,7 +76,7 @@ class EditorActivity : Activity() {
         themeVer = ThemeUtils.version()
 
         val root = FrameLayout(this)
-        bgLayer = BackgroundLayer(this, BgScope.EDITOR)
+        bgLayer = BackgroundLayer(this, BgScope.note(docId)) // fondo de interfaz propio de esta nota (Ajustes > Fondo)
         root.addView(bgLayer, FrameLayout.LayoutParams(-1, -1))
         val col = LinearLayout(this)
         col.orientation = LinearLayout.VERTICAL

@@ -3,6 +3,8 @@ package com.alonotes.app
 import android.animation.ValueAnimator
 import android.app.Activity
 import android.content.Context
+import android.graphics.Color
+import android.graphics.Outline
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
@@ -12,6 +14,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
+import android.view.ViewOutlineProvider
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -144,6 +147,8 @@ internal interface DrawerHost {
  * Toque largo en una categoría: Renombrar y Eliminar (la de por defecto no se elimina).
  * Reordenar: toque largo + arrastrar (como en la biblioteca); si se suelta sin mover, abre el menú de la categoría.
  * "Mis notas" (la categoría por defecto) siempre es la primera: no se arrastra ni se puede soltar sobre ella.
+ * Fondo propio e independiente (BgScope.DRAWER, Ajustes > Fondo > Menú lateral): imagen o video detrás de la lista, con las esquinas
+ * derechas redondeadas del panel. Sin fondo se ve el color de siempre. El video solo corre mientras el panel se ve.
  */
 internal class DrawerPanel(
     private val a: Activity,
@@ -158,6 +163,16 @@ internal class DrawerPanel(
 
     private val cats = ArrayList<Category>()
     private val rv = RecyclerView(a)
+    private val bgLayer = BackgroundLayer(a, BgScope.DRAWER)
+
+    /** El panel: fondo + lista. Al hacerse visible/invisible (abrir/cerrar el menú) arranca/detiene el video de fondo. */
+    private val frame = object : FrameLayout(a) {
+        override fun onVisibilityChanged(changedView: View, visibility: Int) {
+            super.onVisibilityChanged(changedView, visibility)
+            if (changedView !== this) return
+            if (visibility == VISIBLE) bgLayer.refresh() else bgLayer.pause()
+        }
+    }
     private val adapter = DrawerAdapter()
     private lateinit var touch: ItemTouchHelper
     private var moved = false
@@ -165,7 +180,7 @@ internal class DrawerPanel(
     private var dragged: Category? = null
     private var dragBg: Drawable? = null
 
-    val view: View get() = rv
+    val view: View get() = frame
 
     private fun dp(v: Number) = UiKit.dp(a, v)
 
@@ -174,7 +189,17 @@ internal class DrawerPanel(
         bg.setColor(a.getColor(R.color.sf2))
         val r = dp(18).toFloat()
         bg.cornerRadii = floatArrayOf(0f, 0f, r, r, r, r, 0f, 0f)
-        rv.background = bg
+        frame.background = bg
+        // El fondo (imagen o video) se recorta con las mismas esquinas redondeadas; sin fondo propio se ve el color del panel.
+        frame.clipToOutline = true
+        frame.outlineProvider = object : ViewOutlineProvider() {
+            override fun getOutline(view: View, o: Outline) {
+                o.setRoundRect(-r.toInt(), 0, view.width, view.height, r)
+            }
+        }
+        bgLayer.setBackgroundColor(Color.TRANSPARENT)
+        frame.addView(bgLayer, FrameLayout.LayoutParams(-1, -1))
+        frame.addView(rv, FrameLayout.LayoutParams(-1, -1))
         rv.layoutManager = LinearLayoutManager(a)
         rv.adapter = adapter
         rv.setPadding(0, dp(16), 0, dp(24))
@@ -190,6 +215,13 @@ internal class DrawerPanel(
         cats.clear()
         cats.addAll(CategoryStore.all(a))
         adapter.notifyDataSetChanged()
+        // Solo con el panel visible: un video no debe correr escondido. Si el fondo cambió en Ajustes, se carga al abrir el menú.
+        if (frame.visibility == View.VISIBLE) bgLayer.refresh()
+    }
+
+    /** La pantalla se va a segundo plano: se detiene el video del fondo. */
+    fun pause() {
+        bgLayer.pause()
     }
 
     // ---------- Lista ----------
@@ -444,6 +476,7 @@ internal class DrawerPanel(
                 UiKit.confirm(a, msg, "Eliminar") {
                     NoteStore.reassignCategory(a, cat.id, CategoryStore.DEFAULT_ID)
                     CategoryStore.remove(a, cat.id)
+                    BackgroundStore.forget(a, BgScope.category(cat.id)) // su fondo de biblioteca ya no tiene a quién pertenecer
                     host.onCategoriesChanged()
                 }
             })

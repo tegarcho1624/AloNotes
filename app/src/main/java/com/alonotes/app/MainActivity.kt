@@ -41,7 +41,7 @@ import java.util.Locale
 /**
  * Biblioteca "Mis notas": carpetas y notas en cuadrícula, menú flotante (+) y ajustes.
  * Toque largo + arrastre reordena (carpetas con carpetas, notas con notas); toque largo
- * sin mover sobre una carpeta abre su menú (icono, archivar). Fondo propio (BgScope.LIBRARY).
+ * sin mover sobre una carpeta abre su menú (icono, archivar). Fondo propio POR CATEGORÍA (BgScope.category): cambia al cambiar de categoría.
  */
 class MainActivity : Activity() {
     private companion object {
@@ -155,7 +155,7 @@ class MainActivity : Activity() {
         val hi = ThemeUtils.accentHi(this)
 
         val root = FrameLayout(this)
-        bgLayer = BackgroundLayer(this, BgScope.LIBRARY)
+        bgLayer = BackgroundLayer(this, BgScope.category(categoryId))
         root.addView(bgLayer, FrameLayout.LayoutParams(-1, -1))
         val col = LinearLayout(this)
         col.orientation = LinearLayout.VERTICAL
@@ -180,7 +180,10 @@ class MainActivity : Activity() {
         bar.addView(sortBtn, UiKit.box(this, 48))
         bar.addView(UiKit.iconBtn(this, Icons.SEARCH, hi, 48, 24) { openSearch() }, UiKit.box(this, 48))
         bar.addView(
-            UiKit.iconBtn(this, Icons.GEAR, hi, 48, 24) { startActivity(Intent(this, SettingsActivity::class.java)) },
+            UiKit.iconBtn(this, Icons.GEAR, hi, 48, 24) {
+                // Ajustes necesita saber en qué categoría estás: su fondo y los de sus notas se eligen ahí.
+                startActivity(Intent(this, SettingsActivity::class.java).putExtra("category", categoryId))
+            },
             UiKit.box(this, 48)
         )
         col.addView(bar, LinearLayout.LayoutParams(-1, dp(56)))
@@ -291,6 +294,7 @@ class MainActivity : Activity() {
     override fun onPause() {
         ThumbnailGenerator.onUpdated = null
         bgLayer.pause()
+        drawerPanel.pause()
         super.onPause()
     }
 
@@ -813,6 +817,9 @@ class MainActivity : Activity() {
         }
         if (viewMode != ViewMode.MODO_CARPETAS) folderId = ""
         if (folderId.isNotEmpty() && NoteStore.get(this, folderId) == null) folderId = ""
+        // El fondo es el de la categoría actual (en cualquier modo de vista). Barato si no cambió: solo compara la ruta.
+        bgLayer.scope = BgScope.category(categoryId)
+        bgLayer.refresh()
         items.clear()
         val list = when (viewMode) {
             ViewMode.MODO_CARPETAS -> NoteStore.children(this, folderId, categoryId)

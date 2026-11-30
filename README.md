@@ -536,6 +536,21 @@ el ícono del launcher (color fijo).
   archivos; se hace en segundo plano. `NoteStore.delete` ya no existe (para que nadie borre sin querer).
 - **No cambia:** `PageViewport.kt`, `EditorActivity.kt`, el formato `.alont`, trazos, capas e imágenes.
 
+## Fondos de interfaz dinámicos (v0.39.0)
+Solo el fondo de la INTERFAZ (lo que hay detrás de tarjetas y menús). El fondo de las hojas del lienzo (`PageBackground`, imagen de fondo de hoja) no cambia.
+- **`BgScope`** (`Stores.kt`) pasó de enum a clase: tiene `key` (clave en `SharedPreferences "backgrounds"`) y `label` (nombre en Ajustes). Fijos: `SETTINGS` ("settings"), `DRAWER` ("drawer", Menú lateral).
+  Dinámicos: `BgScope.category(id)` y `BgScope.note(id)`. Claves: categoría por defecto = `library` (la de siempre: el fondo que ya tenías en "Mis notas" se conserva), otras categorías = `cat_<idCategoria>`,
+  notas = `note_<idNota>`; cada una con sus `_type` y `_scale`. `EDITOR` ("editor", el antiguo fondo único) ya no se usa; sus datos se dejan como están.
+- **Biblioteca:** el fondo es el de la categoría actual (`MainActivity.refresh()` hace `bgLayer.scope = BgScope.category(categoryId)`), en cualquier modo de vista. Una categoría sin fondo propio se ve sin fondo
+  (no hereda el de "Mis notas"). `BackgroundLayer.scope` ahora es modificable (suelta el video/imagen anterior y carga el nuevo).
+- **Editor:** `EditorActivity` usa `BgScope.note(docId)`: cada nota su fondo; sin fondo propio, sin fondo.
+- **Menú lateral:** `DrawerPanel` lleva un `BackgroundLayer(BgScope.DRAWER)` detrás de la lista, recortado con las esquinas redondeadas del panel; sin fondo se ve el color de siempre. El video solo corre con el panel
+  visible (arranca al abrir, se detiene al cerrar o al pausar la pantalla).
+- **Ajustes > Apariencia > Fondo:** `MainActivity` pasa el extra `category` al abrir Ajustes. La lista es: la categoría actual (con su nombre: "Mis notas", "Lucia"...), debajo las notas de esa categoría (sangradas, con
+  su carpeta si están dentro de una) y luego "Menú lateral" y "Ajustes". Cada fila abre la misma hoja de siempre (imagen, video, ajuste, quitar). El ámbito que se está eligiendo se guarda en el estado de la pantalla.
+- **Limpieza:** al eliminar una nota definitivamente (`NoteStore.removeForever`) o una categoría (menú lateral) se borra su fondo (`BackgroundStore.forget`: archivo y claves). Una nota en la Papelera conserva el suyo.
+- **No cambia:** `PageViewport.kt`, fondos de hoja, Papelera, búsqueda, datos de notas.
+
 ## Compilar
 Sube el proyecto a GitHub: el workflow `.github/workflows/build.yml` (Build APK, JDK 17, Gradle 8.9)
 genera el APK en la pestaña Actions → artefacto `AloNotes-debug`.

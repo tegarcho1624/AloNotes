@@ -17,8 +17,20 @@ import android.widget.ImageView
  * negra al 60 %. La pantalla encima debe ser transparente. Llamar refresh() en onResume
  * y pause() en onPause. Cualquier fallo de video => se queda el color de fondo.
  */
-internal class BackgroundLayer(ctx: Context, private val scope: BgScope) :
+internal class BackgroundLayer(ctx: Context, initial: BgScope) :
     FrameLayout(ctx), TextureView.SurfaceTextureListener {
+
+    /**
+     * A qué pertenece el fondo que se dibuja. Se puede cambiar (la biblioteca cambia de categoría): lo que sonaba o se veía se suelta y el
+     * siguiente refresh() carga el del ámbito nuevo. Mismo ámbito => no pasa nada.
+     */
+    var scope: BgScope = initial
+        set(v) {
+            if (field.key == v.key) return
+            field = v
+            stopVideo()
+            shown = null
+        }
 
     private companion object {
         const val DIM_ALPHA = 0.6f

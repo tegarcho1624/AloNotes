@@ -27,6 +27,8 @@ import java.util.Locale
  * Ajustes (la tuerca). Navegación propia por pilas de rutas, como el NavHost de AloTube:
  * MENU › APPEARANCE › (BACKGROUNDS | FONTS | color de acento y HEX) y ARCHIVED.
  * Cambiar acento o fuente recrea la Activity; la pila se conserva. Fondo propio (BgScope.SETTINGS).
+ * Fondo (BACKGROUNDS) es dinámico: la categoría en la que estabas (extra "category"), las notas de esa categoría (un fondo de editor
+ * por nota), el menú lateral y Ajustes.
  */
 class SettingsActivity : Activity() {
     private companion object {
@@ -43,6 +45,7 @@ class SettingsActivity : Activity() {
     private lateinit var bgLayer: BackgroundLayer
     private var themeVer = 0
     private var pendingScope: BgScope? = null
+    private var categoryId = CategoryStore.DEFAULT_ID // la categoría que estaba abierta en la biblioteca al entrar a Ajustes
     private var pendingFolder: String? = null
     private val fmt = SimpleDateFormat("EEE dd MMM, HH:mm", Locale("es"))
 
@@ -56,6 +59,10 @@ class SettingsActivity : Activity() {
         stack = b?.getStringArrayList("stack") ?: arrayListOf("MENU")
         if (stack.isEmpty()) stack.add("MENU")
         b?.getStringArrayList("apath")?.let { archivedPath.addAll(it) }
+        // Si se estaba eligiendo un fondo y la pantalla se recreó, el ámbito sigue siendo el mismo.
+        b?.getString("pbk")?.let { pendingScope = BgScope.of(it, b?.getString("pbl") ?: "") }
+        val cid = intent.getStringExtra("category") ?: CategoryStore.DEFAULT_ID
+        categoryId = if (CategoryStore.get(this, cid) != null) cid else CategoryStore.DEFAULT_ID
         val root = FrameLayout(this)
         bgLayer = BackgroundLayer(this, BgScope.SETTINGS)
         root.addView(bgLayer, FrameLayout.LayoutParams(-1, -1))
@@ -69,6 +76,10 @@ class SettingsActivity : Activity() {
         super.onSaveInstanceState(o)
         o.putStringArrayList("stack", stack)
         o.putStringArrayList("apath", ArrayList(archivedPath))
+        pendingScope?.let {
+            o.putString("pbk", it.key)
+            o.putString("pbl", it.label)
+        }
     }
 
     override fun onResume() {
@@ -320,25 +331,59 @@ class SettingsActivity : Activity() {
         }
     }
 
+    /**
+     * Fondo: la categoría actual (el nombre cambia con ella: "Mis notas", "Lucia"...) con, debajo, sus notas (el fondo que cada una tiene
+     * en el editor), y luego el menú lateral y Ajustes. Cada fila abre la misma hoja de siempre (imagen, video, ajuste, quitar).
+     */
     private fun backgrounds(): View = page("Fondo") {
-        for (s in BgScope.values()) {
-            val has = BackgroundStore.path(this@SettingsActivity, s) != null
-            val sub = if (!has) "Sin fondo" else
-                (if (BackgroundStore.isVideo(this@SettingsActivity, s)) "Video" else "Imagen") + " · " +
-                    (SCALES.firstOrNull { it.first == BackgroundStore.scale(this@SettingsActivity, s) }?.second ?: "")
-            addView(row(if (has && BackgroundStore.isVideo(this@SettingsActivity, s)) Icons.VIDEO else Icons.IMAGE, s.label, sub) {
-                bgSheet(s)
-            })
+        val cat = CategoryStore.get(this@SettingsActivity, categoryId) ?: CategoryStore.all(this@SettingsActivity).first()
+        addView(bgRow(BgScope.category(cat.id, cat.nombre), false, null))
+        val notes = NoteStore.allNotes(this@SettingsActivity, cat.id).sortedBy { it.name.lowercase() }
+        val folders = NoteStore.foldersForMove(this@SettingsActivity).associate { it.id to it.name }
+        addView(note("Editor: cada nota de «" + cat.nombre + "» tiene su propio fondo."))
+        if (notes.isEmpty()) addView(note("Esta categoría todavía no tiene notas."))
+        for (n in notes) {
+            addView(bgRow(BgScope.note(n.id, n.name), true, if (n.parent.isEmpty()) null else folders[n.parent]))
         }
+        addView(section("Otras pantallas"))
+        addView(bgRow(BgScope.DRAWER, false, null))
+        addView(bgRow(BgScope.SETTINGS, false, null))
         addView(note("El fondo se oscurece un 60 % para que se lea el contenido."))
+    }
+
+    /** Una fila de la lista de fondos: nombre y estado (Sin fondo / Imagen · ajuste / Video · ajuste). [sub] = lista de las notas (sangrada). */
+    private fun bgRow(s: BgScope, sub: Boolean, where: String?): View {
+        val has = BackgroundStore.path(this, s) != null
+        val state = if (!has) "Sin fondo" else
+            (if (BackgroundStore.isVideo(this, s)) "Video" else "Imagen") + " · " +
+                (SCALES.firstOrNull { it.first == BackgroundStore.scale(this, s) }?.second ?: "")
+        val r = row(
+            if (has && BackgroundStore.isVideo(this, s)) Icons.VIDEO else Icons.IMAGE,
+            s.label, if (where != null) "en $where · $state" else state
+        ) { bgSheet(s) }
+        if (sub) r.setPadding(dp(44), dp(10), dp(20), dp(10))
+        return r
+    }
+
+    /** Qué fondo es, para el título de la hoja. */
+    private fun bgHint(s: BgScope): String = when {
+        s.key.startsWith("note_") -> "Fondo del editor al abrir esta nota"
+        s.key == BgScope.DRAWER.key -> "Fondo del menú lateral"
+        s.key == BgScope.SETTINGS.key -> "Fondo de Ajustes"
+        else -> "Fondo de la biblioteca de esta categoría"
     }
 
     private fun bgSheet(s: BgScope) {
         val ink = getColor(R.color.ink)
         val l = UiKit.vbox(this, 12)
         val title = UiKit.text(this, s.label, 18, ink)
-        title.setPadding(dp(14), dp(8), dp(14), dp(8))
+        title.setSingleLine(true)
+        title.ellipsize = android.text.TextUtils.TruncateAt.END
+        title.setPadding(dp(14), dp(8), dp(14), 0)
         l.addView(title)
+        val hint = UiKit.text(this, bgHint(s), 13, getColor(R.color.mut))
+        hint.setPadding(dp(14), 0, dp(14), dp(8))
+        l.addView(hint)
         val ref = DlgRef()
         l.addView(UiKit.sheetRow(this, Icons.IMAGE, "Establecer imagen", ink, ref) { pickBg(s, false) })
         l.addView(UiKit.sheetRow(this, Icons.VIDEO, "Establecer video", ink, ref) { pickBg(s, true) })
