@@ -146,6 +146,19 @@ internal object NoteStore {
             .sortedByDescending { it.t }
     }
 
+    /**
+     * TODAS las notas de la app para la vista "Todas las notas": sin carpetas y de cualquier categoría y carpeta (la jerarquía no cuenta),
+     * las más recientes primero. Quedan fuera las de la papelera y las que están dentro de una carpeta archivada (que está oculta de la
+     * biblioteca, igual que en Favoritos y en la búsqueda). Las vistas de cada categoría NO usan esto: siguen con [allNotes] y [children].
+     */
+    fun everyNote(c: Context): List<Item> {
+        val items = load(c)
+        val byId = items.associateBy { it.id }
+        val arch = ArchiveStore.ids(c)
+        return items.filter { !it.folder && !it.isTrashed && !underArchived(it, byId, arch) }
+            .sortedByDescending { it.t }
+    }
+
     /** Todas las notas (sin carpetas) de cualquier categoría, por nombre: destinos de los enlaces internos. */
     fun notesForLinks(c: Context): List<Item> = load(c).filter { !it.folder && !it.isTrashed }.sortedBy { it.name.lowercase() }
 

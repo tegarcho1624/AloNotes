@@ -823,7 +823,7 @@ class MainActivity : Activity() {
         items.clear()
         val list = when (viewMode) {
             ViewMode.MODO_CARPETAS -> NoteStore.children(this, folderId, categoryId)
-            ViewMode.MODO_TODAS_LAS_NOTAS -> NoteStore.allNotes(this, categoryId)
+            ViewMode.MODO_TODAS_LAS_NOTAS -> NoteStore.everyNote(this) // de TODAS las categorías y carpetas, no solo la actual
             ViewMode.MODO_FAVORITOS -> NoteStore.favorites(this)
             ViewMode.MODO_PAPELERA -> NoteStore.trashed(this)
         }
@@ -1289,7 +1289,7 @@ internal enum class ViewMode {
     /** Carpetas y notas de la categoría actual (por defecto). */
     MODO_CARPETAS,
 
-    /** Lista plana de todas las notas de la categoría actual. */
+    /** Lista plana de TODAS las notas de la app (cualquier categoría y carpeta, sin la papelera). */
     MODO_TODAS_LAS_NOTAS,
 
     /** Lista plana de las notas favoritas (de todas las categorías). */

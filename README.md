@@ -577,6 +577,14 @@ Solo el fondo de la INTERFAZ (lo que hay detrás de tarjetas y menús). El fondo
   dedos y moverlos menos de un 2 % no cambia nada ni registra un paso.
 - **No cambia:** capas, trazos, textos, el formato de guardado, los tiradores y el resto de gestos de la herramienta Seleccionar.
 
+## Todas las notas de verdad (v0.42.0)
+- **Arreglo:** la vista "Todas las notas" solo mostraba las notas de la categoría actual (`NoteStore.allNotes(categoryId)`). Ahora pide `NoteStore.everyNote`: TODAS las notas de la app, de cualquier categoría
+  ("Mis notas", "pollo", "Lucia"…) y de cualquier carpeta o nivel, en una lista plana (sin carpetas), las más recientes primero. El orden A-Z sigue funcionando.
+- **Quedan fuera:** lo que está en la Papelera y las notas dentro de carpetas archivadas (la carpeta archivada está oculta de la biblioteca, igual que en Favoritos y en la búsqueda).
+- **Solo afecta a esa vista:** las vistas de cada categoría siguen con `children` y `allNotes` (esta última también la usan la búsqueda y Ajustes > Fondo, que trabajan por categoría); el botón + de esta vista
+  sigue creando la nota en la categoría que estaba abierta. Reemplaza lo dicho en la Fase 10 (v0.9.0) sobre `MODO_TODAS_LAS_NOTAS`.
+- **No cambia:** papelera, favoritos, búsqueda, categorías, carpetas, datos y editor.
+
 ## Compilar
 Sube el proyecto a GitHub: el workflow `.github/workflows/build.yml` (Build APK, JDK 17, Gradle 8.9)
 genera el APK en la pestaña Actions → artefacto `AloNotes-debug`.
