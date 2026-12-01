@@ -14,7 +14,6 @@ import android.graphics.drawable.ColorDrawable
 import android.os.SystemClock
 import android.text.InputType
 import android.util.TypedValue
-import android.view.KeyEvent
 import android.view.GestureDetector
 import android.view.Gravity
 import android.view.MotionEvent
@@ -1058,8 +1057,10 @@ internal class PageViewport(ctx: Context) : FrameLayout(ctx) {
     }
 
     /**
-     * Abre el cuadro de escritura: transparente, en el punto tocado (el texto nuevo empieza ahí, centrado en vertical) o sobre el
-     * texto que se edita (que se oculta mientras tanto), y con el teclado. Se ve con el estilo de la barra (TextStore y el color del lápiz).
+     * Abre el cuadro de escritura: transparente, en el punto tocado (el texto nuevo empieza ahí, con su primera línea centrada en vertical)
+     * o sobre el texto que se edita (que se oculta mientras tanto), y con el teclado. Se ve con el estilo de la barra (TextStore y el color
+     * del lápiz). Admite varias líneas: Enter inserta un salto de línea y el cuadro crece hacia abajo; el texto se guarda al tocar fuera
+     * del cuadro (onTouchEvent), al cambiar de herramienta u hoja y al salir del editor (finishText).
      */
     private fun startTextEdit(item: TextItem?, x: Float, y: Float) {
         finishText()
@@ -1095,25 +1096,15 @@ internal class PageViewport(ctx: Context) : FrameLayout(ctx) {
         et.elevation = dp(10).toFloat()
         et.alpha = 1f
         et.visibility = View.VISIBLE
-        if (item != null && item.isFixedWidth) {
-            // Ancho fijo: el cuadro tiene el ancho del recuadro y salta de línea como el texto final; Enter sigue terminando.
-            et.isSingleLine = false
-            et.setHorizontallyScrolling(false)
-            et.maxLines = Int.MAX_VALUE
-            et.setRawInputType(InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS)
-        } else {
-            et.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS // una sola línea: Enter termina
-        }
-        et.imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_EXTRACT_UI
-        et.setOnEditorActionListener { _, actionId, ev ->
-            val enter = ev != null && ev.keyCode == KeyEvent.KEYCODE_ENTER && ev.action == KeyEvent.ACTION_DOWN
-            if (actionId == EditorInfo.IME_ACTION_DONE || enter) {
-                finishText()
-                true
-            } else {
-                false
-            }
-        }
+        // Varias líneas: Enter (teclado en pantalla o físico) inserta un salto de línea (\n) y NO termina la escritura (no hay
+        // OnEditorActionListener). El cuadro mide lo que su texto: crece hacia abajo con cada línea.
+        et.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        et.setSingleLine(false)
+        et.maxLines = Int.MAX_VALUE
+        // Esto va DESPUÉS de lo anterior (setSingleLine(false) lo vuelve a poner en false). Ancho fijo: el cuadro tiene el ancho del
+        // recuadro y salta de línea como el texto final. Ancho libre: las líneas solo se cortan donde se pulsó Enter (como el TextItem).
+        et.setHorizontallyScrolling(!(item != null && item.isFixedWidth))
+        et.imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_FLAG_NO_ENTER_ACTION
         editor = et
         addView(et, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT))
         layoutEditor()
@@ -1180,8 +1171,9 @@ internal class PageViewport(ctx: Context) : FrameLayout(ctx) {
 
     /**
      * Termina la escritura: cierra el teclado y el cuadro, y deja el texto en la hoja (un paso del historial). Texto nuevo y vacío:
-     * no se crea nada. Texto existente: si cambió algo se actualiza (el recuadro conserva su punto izquierdo-centro y su giro); si
-     * se dejó vacío, se borra. Si no cambió nada, no hay paso en el historial.
+     * no se crea nada. Texto existente: si cambió algo se actualiza (el recuadro conserva su esquina superior izquierda y su giro);
+     * si se dejó vacío, se borra. Si no cambió nada, no hay paso en el historial. El texto puede tener varias líneas (\n): el recuadro
+     * se recalcula para abarcarlas todas (TextItem.placeLeftCenter / placeTopLeft).
      */
     fun finishText() {
         val et = editor ?: return

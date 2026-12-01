@@ -352,7 +352,11 @@ internal class TextItem(
         else -> Layout.Alignment.ALIGN_NORMAL
     }
 
-    /** El texto armado a [K] px por mm. [widthMm] = null: sin saltos de línea (una sola línea, ancho natural). */
+    /**
+     * El texto armado a [K] px por mm. [widthMm] = null: ancho natural (el de la línea más larga): las líneas solo se cortan donde el texto
+     * tiene un salto (\n), nunca por el ancho. Con [widthMm] el texto también salta de línea al llegar a ese ancho. Un \n siempre es un
+     * renglón nuevo (StaticLayout), con la altura de línea y el alineado configurados.
+     */
     @Synchronized
     private fun layoutFor(widthMm: Float?): StaticLayout {
         val key = "$text|$fontSize|$fontFamily|$isBold|$isItalic|$isUnderline|$color|$letterSpacing|$textAlign|$lineHeight|${widthMm ?: -1f}"
@@ -372,9 +376,9 @@ internal class TextItem(
     }
 
     /**
-     * Tamaño del texto en mm: [ancho, alto]. [widthMm] = null: una línea (ancho = el de la línea más larga); si no, ese ancho.
-     * El alto va del borde de arriba a lo más bajo de la última línea (con una altura de línea menor que 1 las líneas se pegan, pero
-     * el recuadro sigue cubriendo las letras).
+     * Tamaño del texto en mm: [ancho, alto]. [widthMm] = null: ancho = el de la línea más larga (cada \n es un renglón); si no, ese ancho.
+     * El alto va del borde de arriba a lo más bajo de la última línea, con todas las líneas (con una altura de línea menor que 1 las
+     * líneas se pegan, pero el recuadro sigue cubriendo las letras).
      */
     @Synchronized
     fun measure(widthMm: Float?): FloatArray {
@@ -385,7 +389,7 @@ internal class TextItem(
         return floatArrayOf(if (widthMm == null) max(w, 1f) / K else widthMm, h / K)
     }
 
-    /** Ancho y alto que debe tener el recuadro con el estado actual (libre: una línea; fijo: su ancho y el alto del texto o el mayor dado). */
+    /** Ancho y alto que debe tener el recuadro con el estado actual (libre: la línea más larga y todas las líneas; fijo: su ancho y el alto del texto o el mayor dado). */
     private fun boxSize(): FloatArray {
         if (!isFixedWidth) {
             frameH = 0f
@@ -417,10 +421,16 @@ internal class TextItem(
         setFromTopLeft(tx, ty, s[0], s[1])
     }
 
-    /** Recuadro de un texto NUEVO (una línea) con su punto izquierdo-centro en (ax, ay) de la hoja. */
+    /**
+     * Recuadro de un texto NUEVO con el punto izquierdo-centro de su PRIMERA línea en (ax, ay) de la hoja (donde se tocó). Con una línea es
+     * el recuadro centrado en ese punto de siempre; con varias, el recuadro crece hacia abajo, igual que el cuadro de escritura, así el
+     * texto no se mueve al guardarse.
+     */
     fun placeLeftCenter(ax: Float, ay: Float) {
         val s = boxSize()
-        val c = Xf.toPage(ax, ay, rotation, s[0] / 2f, 0f)
+        val l = layoutFor(null)
+        val firstH = (l.getLineBaseline(0) + l.paint.fontMetrics.descent) / K // alto de la primera línea (mm)
+        val c = Xf.toPage(ax, ay, rotation, s[0] / 2f, s[1] / 2f - firstH / 2f)
         bounds.set(c[0] - s[0] / 2f, c[1] - s[1] / 2f, c[0] + s[0] / 2f, c[1] + s[1] / 2f)
     }
 

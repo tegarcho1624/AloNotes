@@ -551,6 +551,18 @@ Solo el fondo de la INTERFAZ (lo que hay detrás de tarjetas y menús). El fondo
 - **Limpieza:** al eliminar una nota definitivamente (`NoteStore.removeForever`) o una categoría (menú lateral) se borra su fondo (`BackgroundStore.forget`: archivo y claves). Una nota en la Papelera conserva el suyo.
 - **No cambia:** `PageViewport.kt`, fondos de hoja, Papelera, búsqueda, datos de notas.
 
+## Texto de varias líneas (v0.40.0)
+- **Enter inserta un salto de línea.** El cuadro de escritura (`PageViewport.startTextEdit`) ahora es multilínea: `inputType = TYPE_CLASS_TEXT | TYPE_TEXT_FLAG_MULTI_LINE | TYPE_TEXT_FLAG_NO_SUGGESTIONS`,
+  `setSingleLine(false)`, `maxLines` sin tope e `imeOptions = IME_FLAG_NO_EXTRACT_UI | IME_FLAG_NO_ENTER_ACTION`. Se quitó el `OnEditorActionListener` que terminaba la escritura con Enter / Listo, así que Enter (teclado en
+  pantalla o físico) escribe un `\n`. El cuadro mide lo que su texto: crece hacia abajo con cada línea. Con ancho libre las líneas solo se cortan donde se pulsó Enter (`setHorizontallyScrolling(true)`, como el `TextItem`);
+  con ancho fijo salta de línea al llegar al ancho del recuadro, como antes.
+- **Cuándo se guarda:** solo al tocar fuera del cuadro (el toque se consume, ya era así), al cambiar de herramienta u hoja y al salir del editor (`finishText`). No hay botón Listo en la interfaz. Se sigue haciendo `trim()`
+  del texto, así que no quedan saltos de línea al principio ni al final; los de en medio se conservan. Un texto vacío sigue sin crearse y uno existente que se deja vacío se borra.
+- **Recuadro:** `TextItem` ya armaba el texto con `StaticLayout`, que corta en cada `\n` y respeta la altura de línea, el espaciado y el alineado; `measure(null)` da el ancho de la línea más larga y el alto de todas las líneas.
+  Al guardar, el recuadro se recalcula con eso (`placeTopLeft` al editar uno existente; `placeLeftCenter` en uno nuevo). Un texto nuevo de varias líneas ahora queda con su PRIMERA línea centrada en el punto tocado y crece hacia
+  abajo, igual que el cuadro de escritura, así no se mueve al guardarse (con una sola línea es idéntico a antes).
+- **No cambia:** capas, trazos, dibujo, historial (crear o editar un texto sigue siendo UN paso), formato de guardado (`TextDto` ya guardaba el texto tal cual; los saltos viajan como `\n`), copiar/pegar, stickers de texto y miniaturas.
+
 ## Compilar
 Sube el proyecto a GitHub: el workflow `.github/workflows/build.yml` (Build APK, JDK 17, Gradle 8.9)
 genera el APK en la pestaña Actions → artefacto `AloNotes-debug`.
