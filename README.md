@@ -563,6 +563,20 @@ Solo el fondo de la INTERFAZ (lo que hay detrás de tarjetas y menús). El fondo
   abajo, igual que el cuadro de escritura, así no se mueve al guardarse (con una sola línea es idéntico a antes).
 - **No cambia:** capas, trazos, dibujo, historial (crear o editar un texto sigue siendo UN paso), formato de guardado (`TextDto` ya guardaba el texto tal cual; los saltos viajan como `\n`), copiar/pegar, stickers de texto y miniaturas.
 
+## Pellizco sobre la imagen seleccionada y recuadro alineado (v0.41.0)
+- **Causa del recuadro desalineado:** el contorno, los 8 tiradores y el círculo de giro se dibujan en `dispatchDraw` del contenedor (`PageViewport`), no dentro de la hoja. Zoom, giro y desplazamiento de la hoja
+  (`applyTransform`) solo mueven la hoja (`scaleX`, `rotation`, `translation`) y el botón de 3 puntos (`updateMore`), pero no volvían a dibujar el contenedor: el recuadro se quedaba con la matriz anterior.
+  Ahora `applyTransform` termina con `invalidate()`: el recuadro se recalcula en cada cambio con la matriz actual de la hoja (`pageToScreen`, a partir de `bounds` y `rotation` del elemento), y al terminar el gesto.
+  Vale para cualquier elemento seleccionado (imagen, texto, trazo, grupo) y también para el desplazamiento con un dedo y el deslizamiento al soltar.
+- **Pellizco para escalar:** con la herramienta Seleccionar y UNA imagen seleccionada (sin bloquear y en una capa sin bloquear), un pellizco cuyo punto medio cae sobre la imagen (`beginPinchScale`) la escala
+  proporcionalmente desde su centro (`pinchScale`): `bounds` = el recuadro del inicio por el cociente de distancias entre los dedos, con los mismos límites de tamaño que las esquinas (`Xf.scaleAboutCenter`,
+  `ImageItem.scaleFrom`, en `Selectables.kt`). El giro, la opacidad y el volteo no cambian. Mientras dura, la hoja no se mueve.
+- **Zonas:** pellizco con otra cosa seleccionada (texto, trazo, varios objetos), sin selección, con el punto medio fuera de la imagen, con la imagen bloqueada, en los modos de recorte o en vista continua:
+  zoom de la hoja como siempre. (Tocar con el primer dedo un espacio vacío ya quitaba la selección.)
+- **Historial:** el pellizco es UN paso de deshacer/rehacer, registrado al soltar los dedos (`endPinchScale`: `onRecord(pre)` con la hoja de antes y `onItemsChanged` para guardar las capas). Apoyar dos
+  dedos y moverlos menos de un 2 % no cambia nada ni registra un paso.
+- **No cambia:** capas, trazos, textos, el formato de guardado, los tiradores y el resto de gestos de la herramienta Seleccionar.
+
 ## Compilar
 Sube el proyecto a GitHub: el workflow `.github/workflows/build.yml` (Build APK, JDK 17, Gradle 8.9)
 genera el APK en la pestaña Actions → artefacto `AloNotes-debug`.

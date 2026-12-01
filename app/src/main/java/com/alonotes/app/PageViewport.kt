@@ -237,6 +237,13 @@ internal class PageViewport(ctx: Context) : FrameLayout(ctx) {
     private var erasedDirty = false
     private var erasePre: PageSnap? = null // la hoja antes de empezar a borrar (se registra si algo cambió)
     private var manipPre: PageSnap? = null // la hoja antes de mover/redimensionar/girar
+
+    // Pellizco sobre la imagen seleccionada (herramienta Seleccionar): escala la imagen desde su centro en vez de hacer zoom a la hoja.
+    private var pinchImg: ImageItem? = null
+    private val pinchB0 = RectF() // recuadro de la imagen al empezar el pellizco
+    private var pinchD0 = 0f // distancia entre los dedos al empezar
+    private var pinchPre: PageSnap? = null // la hoja antes del pellizco (UN paso del historial al soltar)
+    private var pinchMoved = false
     private var lastStylusT = -10000L
     private var penType = 0
     private var penColor = 0
@@ -639,6 +646,9 @@ internal class PageViewport(ctx: Context) : FrameLayout(ctx) {
             it.translationY = ty
         }
         updateMore() // zoom, giro o desplazamiento de la vista: el botón acompaña al recuadro
+        // El recuadro de selección se dibuja en dispatchDraw de ESTE contenedor, no en la hoja: cambiar zoom, giro o desplazamiento de la hoja
+        // no lo vuelve a dibujar solo (se quedaba donde estaba, desalineado de la imagen). Se calcula siempre con la matriz actual de la hoja.
+        invalidate()
     }
 
     private fun notifyPage() {
@@ -2950,6 +2960,62 @@ internal class PageViewport(ctx: Context) : FrameLayout(ctx) {
         return path
     }
 
+    // ---------- Pellizco sobre la imagen seleccionada ----------
+
+    /**
+     * Con la herramienta Seleccionar y UNA imagen seleccionada (sin bloquear, en una capa sin bloquear), un pellizco cuyo punto medio cae
+     * sobre la imagen la escala desde su centro. En cualquier otro caso (sin selección, el pellizco fuera de la imagen, texto, trazo, grupo,
+     * modos de recorte) no se hace nada aquí y el pellizco sigue siendo el zoom de la hoja de siempre.
+     */
+    private fun beginPinchScale(e: MotionEvent) {
+        pinchImg = null
+        pinchPre = null
+        pinchMoved = false
+        if (continuous || tool != 4 || cropMode || lassoMode || multiSel.isNotEmpty()) return
+        val img = selItem as? ImageItem ?: return
+        if (img.isLocked || !itemExists(img)) return
+        val d0 = hypot(e.getX(1) - e.getX(0), e.getY(1) - e.getY(0))
+        if (d0 < 1f) return
+        val p = toPage((e.getX(0) + e.getX(1)) / 2f, (e.getY(0) + e.getY(1)) / 2f) ?: return
+        if (!img.hit(p[0], p[1])) return
+        pinchImg = img
+        pinchB0.set(img.bounds)
+        pinchD0 = d0
+        pinchPre = snapNow()
+    }
+
+    /** Mientras los dedos se mueven: el recuadro de la imagen es el inicial por el cociente de distancias entre los dedos (desde su centro). */
+    private fun pinchScale(e: MotionEvent) {
+        val img = pinchImg ?: return
+        val d = hypot(e.getX(1) - e.getX(0), e.getY(1) - e.getY(0))
+        if (d < 1f || pinchD0 < 1f) return
+        val k = d / pinchD0
+        // Apoyar dos dedos y apenas moverlos no cambia nada ni cuenta como un paso del historial.
+        if (!pinchMoved && abs(k - 1f) < 0.02f) return
+        pinchMoved = true
+        img.scaleFrom(pinchB0, k)
+        single?.invalidate()
+        updateMore() // el botón de 3 puntos sigue al recuadro
+        invalidate() // y el recuadro con sus 8 tiradores se vuelve a calcular con la matriz actual de la hoja
+    }
+
+    /** Al soltar los dedos: si la imagen cambió de tamaño, UN paso del historial (la hoja de antes) y se guardan las capas. */
+    private fun endPinchScale() {
+        if (pinchImg == null) return
+        val pre = pinchPre
+        val moved = pinchMoved
+        pinchImg = null
+        pinchPre = null
+        pinchMoved = false
+        if (moved) {
+            if (pre != null) onRecord?.invoke(pre)
+            onItemsChanged?.invoke()
+        }
+        single?.invalidate()
+        updateMore()
+        invalidate()
+    }
+
     // ---------- Gestos de vista ----------
 
     private fun initTwo(e: MotionEvent) {
@@ -2964,6 +3030,10 @@ internal class PageViewport(ctx: Context) : FrameLayout(ctx) {
     }
 
     private fun twoFinger(e: MotionEvent) {
+        if (pinchImg != null) {
+            pinchScale(e) // el pellizco es de la imagen: la hoja no se mueve
+            return
+        }
         val x0 = e.getX(0)
         val y0 = e.getY(0)
         val x1 = e.getX(1)
@@ -3084,6 +3154,7 @@ internal class PageViewport(ctx: Context) : FrameLayout(ctx) {
                     mode = 2
                     multi = true
                     initTwo(e)
+                    if (selTool) beginPinchScale(e) // sobre la imagen seleccionada: el pellizco la escala; si no, zoom de la hoja
                 }
             }
             MotionEvent.ACTION_MOVE -> {
@@ -3096,6 +3167,7 @@ internal class PageViewport(ctx: Context) : FrameLayout(ctx) {
             }
             MotionEvent.ACTION_POINTER_UP -> {
                 if (e.pointerCount == 2) {
+                    endPinchScale() // al soltar los dedos: un solo paso del historial
                     val rest = if (e.actionIndex == 0) 1 else 0
                     mode = 1
                     lx = e.getX(rest)
@@ -3104,6 +3176,7 @@ internal class PageViewport(ctx: Context) : FrameLayout(ctx) {
                 }
             }
             MotionEvent.ACTION_UP -> {
+                endPinchScale()
                 vel?.addMovement(e)
                 vel?.computeCurrentVelocity(1000)
                 // Un toque corto y quieto sobre una imagen con enlace lo abre en vez de dibujar o mover la vista.
@@ -3139,6 +3212,7 @@ internal class PageViewport(ctx: Context) : FrameLayout(ctx) {
             }
             MotionEvent.ACTION_CANCEL -> {
                 if (penDown) cancelStroke()
+                endPinchScale()
                 endManip()
                 stopLinkHint()
                 vel?.recycle()

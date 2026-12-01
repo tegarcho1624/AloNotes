@@ -72,6 +72,26 @@ internal object Xf {
     const val MIN_MM = 6f
     private const val MAX_MM = 3000f
 
+    /**
+     * Escala [b0] [k] veces respecto a su CENTRO (proporcional: mismo factor en ancho y alto; el giro no interviene) y deja el resultado en
+     * [out]. El factor se limita igual que al redimensionar con las esquinas (ni más chico que [MIN_MM] ni más grande que el máximo).
+     * Devuelve el factor realmente aplicado.
+     */
+    fun scaleAboutCenter(b0: RectF, k: Float, out: RectF): Float {
+        val w0 = b0.width()
+        val h0 = b0.height()
+        if (w0 <= 0f || h0 <= 0f || k.isNaN()) {
+            out.set(b0)
+            return 1f
+        }
+        val lo = max(MIN_MM / w0, MIN_MM / h0)
+        val f = k.coerceIn(lo, max(lo, MAX_MM / max(w0, h0)))
+        val hw = w0 * f / 2f
+        val hh = h0 * f / 2f
+        out.set(b0.centerX() - hw, b0.centerY() - hh, b0.centerX() + hw, b0.centerY() + hh)
+        return f
+    }
+
     /** Gira el vector (x, y) [deg] grados: x' = x·cos − y·sin, y' = x·sin + y·cos. */
     fun rotate(x: Float, y: Float, deg: Float): FloatArray {
         val a = Math.toRadians(deg.toDouble())
@@ -166,6 +186,12 @@ internal class ImageItem(
     private val dst = RectF()
 
     override val scale: Float get() = if (baseW > 0f) bounds.width() / baseW else 1f
+
+    /**
+     * Pellizco: pone el recuadro de la imagen en [b0] (el de cuando empezó el gesto) escalado [k] veces desde su centro. Su tamaño en pantalla
+     * y los tiradores salen de [bounds] (con la matriz de la vista), así que no hay nada más que actualizar. Devuelve el factor aplicado.
+     */
+    fun scaleFrom(b0: RectF, k: Float): Float = Xf.scaleAboutCenter(b0, k, bounds)
 
     override fun draw(c: Canvas, mmToPx: Float, invalidate: () -> Unit) {
         val bm = bitmap
