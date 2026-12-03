@@ -54,7 +54,8 @@ internal class ClipTextObj(
     val fixedWidth: Boolean,
     val letterSpacing: Float,
     val textAlign: Int,
-    val lineHeight: Float
+    val lineHeight: Float,
+    val rich: String = ""
 )
 
 /** Lo que crea un pegado: las imágenes, los trazos y los textos nuevos (para ponerlos en la capa). */
@@ -121,7 +122,7 @@ internal object ObjectClipboard {
                     ClipTextObj(
                         b.centerX() - gx, b.centerY() - gy, b.width(), b.height(), it.rotation, it.text, it.fontSize, it.fontFamily,
                         it.isItalic, it.isBold, it.isUnderline, it.color, it.opacity, it.isFlippedH, it.isFlippedV, it.linkType, it.linkData,
-                        it.isFixedWidth, it.letterSpacing, it.textAlign, it.lineHeight
+                        it.isFixedWidth, it.letterSpacing, it.textAlign, it.lineHeight, it.richHtml()
                     )
                 )
             }
@@ -235,7 +236,7 @@ internal object ObjectClipboard {
                 TextItem(
                     UUID.randomUUID().toString(), to.text, to.size, to.family, to.italic, to.bold, to.underline, to.color,
                     RectF(mx - to.w / 2f, my - to.h / 2f, mx + to.w / 2f, my + to.h / 2f), to.rot, to.opacity, false,
-                    to.fh, to.fv, to.linkType, to.linkData, to.fixedWidth, to.letterSpacing, to.textAlign, to.lineHeight
+                    to.fh, to.fv, to.linkType, to.linkData, to.fixedWidth, to.letterSpacing, to.textAlign, to.lineHeight, to.rich
                 )
             )
         }

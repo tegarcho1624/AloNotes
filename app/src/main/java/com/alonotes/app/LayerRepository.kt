@@ -46,7 +46,9 @@ internal class TextDto(
     val fw: Boolean = false,
     val ls: Float = 0f,
     val ta: Int = 0,
-    val lh: Float = 1f
+    val lh: Float = 1f,
+    /** Formato de palabras o letras como HTML sencillo (`<font color="#FF0000">Hola</font> mundo`); "" si todo el texto tiene el estilo del recuadro. */
+    val rt: String = ""
 )
 
 /** Imagen guardada: archivo (en images/<idNota>/), rectángulo sin rotar en mm de la hoja, rotación y ancho original. */
@@ -146,7 +148,7 @@ internal object LayerRepository {
                             it.id, it.text, it.fontSize, it.fontFamily, it.isItalic, it.isBold, it.isUnderline, it.color,
                             it.bounds.left, it.bounds.top, it.bounds.right, it.bounds.bottom, it.rotation, it.opacity, it.isLocked,
                             it.isFlippedH, it.isFlippedV, it.linkType, it.linkData,
-                            it.isFixedWidth, it.letterSpacing, it.textAlign, it.lineHeight
+                            it.isFixedWidth, it.letterSpacing, it.textAlign, it.lineHeight, it.richHtml()
                         ) }
                     },
                     pl.backgroundImagePath

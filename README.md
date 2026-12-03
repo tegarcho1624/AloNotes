@@ -585,6 +585,23 @@ Solo el fondo de la INTERFAZ (lo que hay detrás de tarjetas y menús). El fondo
   sigue creando la nota en la categoría que estaba abierta. Reemplaza lo dicho en la Fase 10 (v0.9.0) sobre `MODO_TODAS_LAS_NOTAS`.
 - **No cambia:** papelera, favoritos, búsqueda, categorías, carpetas, datos y editor.
 
+## Texto con formato por palabras y letras (v0.43.0)
+- **Qué se puede hacer:** al escribir o editar un texto, seleccionar una palabra o una letra y tocar un color o B / I / U de la barra cambia SOLO esa selección. Sin nada seleccionado, el cambio vale para lo que se
+  escriba a continuación (como en Word). Lo escrito toma el formato de la letra anterior al cursor, y la barra muestra B / I / U según donde esté el cursor (el color no mueve la paleta del lápiz).
+  Tamaño y fuente siguen siendo de todo el texto.
+- **Modelo (`RichText.kt`, nuevo):** `TextItem` conserva su estilo de siempre para todo el recuadro (`color`, `isBold`, `isItalic`, `isUnderline`) y `text` sigue siendo un `String`; además tiene `runs`: lista de
+  `TextRun` (tramos [start, end) con otro color y/o más negrita, itálica o subrayado, que SUMAN al del recuadro). Se dibujan como spans en el StaticLayout (`RichText.layoutText`: `RunColorSpan`, `StyleSpan`,
+  `UnderlineSpan`) y la pintura base solo lleva el estilo del recuadro. `RunColorSpan` respeta la opacidad del texto (un `ForegroundColorSpan` opaco la borraría).
+- **Guardado:** `TextDto.rt` (y `TextSnap.rich`, `ClipText.rich`, `ClipTextObj.rich`) guarda los tramos como HTML sencillo con el texto completo: `<font color="#FF0000">Hola</font> mundo`, `<b>`, `<i>`, `<u>`.
+  Va vacío si todo el texto tiene el estilo del recuadro, y `text` sigue guardándose normal (los datos viejos cargan igual). `RichText.parse` ignora el HTML si su texto no coincide con `text`.
+  No se usa `Html.toHtml` / `Html.fromHtml` de Android: agrupan en párrafos, añaden saltos al final y juntan espacios, y el texto de varias líneas (\n) y sus espacios no pueden cambiar. No hace falta ninguna librería nueva.
+- **Cuadro de escritura (`PageViewport.startTextEdit`):** el `EditText` (subclase anónima) va con la fuente normal y cada letra lleva sus spans (`ForegroundColorSpan`, `StyleSpan`, `UnderlineSpan`) tomados de
+  `RichText.toEditorText`; un `TextWatcher` aplica el formato actual (`editStyle`) a lo escrito o reemplazado; `onSelectionChanged` actualiza `editStyle` desde la letra anterior al cursor; pegar es siempre texto plano
+  (`pasteAsPlainText`). `textStyleChanged` aplica el color o B / I / U a la selección (`RichText.applyColor` / `applyFlag`, sin solapar tramos) y a `editStyle`.
+- **Al terminar** (`finishText`): se recortan espacios y saltos de los extremos y el formato por letra pasa a recuadro + tramos (`RichText.flatten`): lo que tienen TODAS las letras va al recuadro (si se seleccionó todo y se
+  cambió el color, cambia el recuadro entero; el color más repetido, o el del recuadro si empata), lo demás a tramos. Si nada cambió no hay paso en el historial; si cambió, UN paso (el texto y su formato).
+- **No cambia:** saltos de línea (\n), alineado, interlineado, espaciado, ancho fijo, rotación, volteo, opacidad, enlaces, capas, trazos, imágenes, miniaturas y formato `.alont` (el campo nuevo `rt` viaja en las capas).
+
 ## Compilar
 Sube el proyecto a GitHub: el workflow `.github/workflows/build.yml` (Build APK, JDK 17, Gradle 8.9)
 genera el APK en la pestaña Actions → artefacto `AloNotes-debug`.

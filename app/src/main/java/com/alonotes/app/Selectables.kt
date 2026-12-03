@@ -273,7 +273,9 @@ internal class TextItem(
     var isFixedWidth: Boolean = false,
     var letterSpacing: Float = 0f,
     var textAlign: Int = 0,
-    var lineHeight: Float = 1f
+    var lineHeight: Float = 1f,
+    /** El texto con formato propio como HTML sencillo (ver [RichText]); "" si todo el texto tiene el estilo del recuadro. */
+    rich: String = ""
 ) : SelectableItem, Linkable {
     companion object {
         const val MM_PER_UNIT = 0.2f
@@ -311,12 +313,13 @@ internal class TextItem(
             return tf
         }
 
-        /** Un texto nuevo cuyo punto izquierdo-centro está en (ax, ay) de la hoja. */
+        /** Un texto nuevo cuyo punto izquierdo-centro está en (ax, ay) de la hoja, con [runs] (formato de palabras o letras) si los tiene. */
         fun create(
             id: String, text: String, size: Float, family: String, italic: Boolean, bold: Boolean, underline: Boolean,
-            color: Int, ax: Float, ay: Float
+            color: Int, ax: Float, ay: Float, runs: List<TextRun> = emptyList()
         ): TextItem {
             val t = TextItem(id, text, size, family, italic, bold, underline, color, RectF(), 0f)
+            t.setRuns(runs) // antes de colocarlo: la negrita ensancha las letras y el recuadro se mide con ella
             t.placeLeftCenter(ax, ay)
             return t
         }
@@ -332,6 +335,23 @@ internal class TextItem(
     // Último StaticLayout armado (se reutiliza mientras no cambie nada: se dibuja en cada cuadro).
     private var cacheKey: String? = null
     private var cacheLayout: StaticLayout? = null
+
+    /**
+     * Tramos con formato propio (color distinto y/o más negrita, itálica o subrayado de una palabra o letra) sobre el estilo del recuadro
+     * ([color], [isBold], [isItalic], [isUnderline]). Ver [RichText]. Si [rich] no es el HTML de este [text], se ignora.
+     */
+    var runs: List<TextRun> = RichText.parse(rich, text)
+        private set
+    private var runsHtml: String = if (runs.isEmpty()) "" else RichText.toHtml(text, runs)
+
+    /** Cambia los tramos. Llamar DESPUÉS de poner el [text] al que se refieren. */
+    fun setRuns(list: List<TextRun>) {
+        runs = list
+        runsHtml = if (list.isEmpty()) "" else RichText.toHtml(text, list)
+    }
+
+    /** Los tramos como HTML sencillo para guardarlos ("" si no hay): `<font color="#FF0000">Hola</font> mundo`. */
+    fun richHtml(): String = runsHtml
 
     init {
         if (isFixedWidth && bounds.width() > 0f && bounds.height() > 0f) {
@@ -357,7 +377,7 @@ internal class TextItem(
     /** Una copia sin opacidad ni bloqueo y con su recuadro propio (para dibujarla aparte, por ejemplo en un sticker). */
     fun plainCopy(): TextItem = TextItem(
         id, text, fontSize, fontFamily, isItalic, isBold, isUnderline, color, RectF(bounds), rotation, 1f, false,
-        isFlippedH, isFlippedV, ImageItem.LINK_NONE, "", isFixedWidth, letterSpacing, textAlign, lineHeight
+        isFlippedH, isFlippedV, ImageItem.LINK_NONE, "", isFixedWidth, letterSpacing, textAlign, lineHeight, runsHtml
     )
 
     // ---------- Maquetación ----------
@@ -385,11 +405,12 @@ internal class TextItem(
      */
     @Synchronized
     private fun layoutFor(widthMm: Float?): StaticLayout {
-        val key = "$text|$fontSize|$fontFamily|$isBold|$isItalic|$isUnderline|$color|$letterSpacing|$textAlign|$lineHeight|${widthMm ?: -1f}"
+        val key = "$text|$fontSize|$fontFamily|$isBold|$isItalic|$isUnderline|$color|$letterSpacing|$textAlign|$lineHeight|$runsHtml|${widthMm ?: -1f}"
         val c = cacheLayout
         if (c != null && key == cacheKey) return c
         val tp = textPaint(fontSize * MM_PER_UNIT * K)
-        val txt: CharSequence = if (text.isEmpty()) " " else text
+        // Con tramos, el texto lleva spans (color, negrita, itálica, subrayado de cada tramo); el estilo del recuadro va en la pintura base.
+        val txt: CharSequence = if (text.isEmpty()) " " else RichText.layoutText(text, isBold, isItalic, isUnderline, runs)
         val wPx = if (widthMm == null) ceil(Layout.getDesiredWidth(txt, tp)).toInt() + 2 else max(1, (widthMm * K).roundToInt())
         val l = StaticLayout.Builder.obtain(txt, 0, txt.length, tp, wPx)
             .setAlignment(alignment())

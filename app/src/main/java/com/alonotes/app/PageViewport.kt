@@ -12,7 +12,9 @@ import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.drawable.ColorDrawable
 import android.os.SystemClock
+import android.text.Editable
 import android.text.InputType
+import android.text.TextWatcher
 import android.util.TypedValue
 import android.view.GestureDetector
 import android.view.Gravity
@@ -195,7 +197,13 @@ internal class PageViewport(ctx: Context) : FrameLayout(ctx) {
     private var editAy = 0f
     private var editRot = 0f
     private var editTopLeft = false // true: (editAx, editAy) es la esquina superior izquierda del recuadro (texto existente)
-    private var editColor = 0
+    private var editColor = 0 // color del recuadro: el de las letras que no tienen color propio
+
+    // Formato de lo que se escribe a continuación (como en Word): el de la letra anterior al cursor, o el que se eligió en la barra.
+    private var editStyle = CharStyle(0xFF000000.toInt(), false, false, false)
+
+    // Dentro de un cambio de texto del cuadro: lo escrito aún no tiene su formato y la selección que se mueve no cuenta.
+    private var editChanging = false
     private var swallowTouch = false
 
     /**
@@ -1076,7 +1084,8 @@ internal class PageViewport(ctx: Context) : FrameLayout(ctx) {
         finishText()
         val c = context
         if (item != null) {
-            // Se edita con su propio estilo: la barra lo muestra y lo que se cambie en ella se aplica a este texto.
+            // Se edita con su propio estilo: la barra lo muestra (tamaño y fuente aquí; negrita, itálica y subrayado, abajo, según donde
+            // quede el cursor) y lo que se cambie en ella se aplica a lo seleccionado o a lo que se escriba a continuación.
             TextStore.setAll(c, item.fontSize, item.fontFamily, item.isItalic, item.isBold, item.isUnderline)
             editColor = item.color
             // Texto existente: el cuadro empieza en la esquina superior izquierda de su recuadro (puede tener varias líneas)
@@ -1095,9 +1104,54 @@ internal class PageViewport(ctx: Context) : FrameLayout(ctx) {
         }
         editItem = item
         single?.hiddenText = item
-        val et = EditText(c)
-        et.setText(item?.text ?: "")
+        // EditText con dos ajustes: sigue la selección (el cursor da el formato de lo que se escribe) y pega SIEMPRE como texto plano (si no,
+        // lo pegado traería los estilos de otra app y el texto guardado no coincidiría con lo que se ve).
+        val et = object : EditText(c) {
+            override fun onSelectionChanged(selStart: Int, selEnd: Int) {
+                super.onSelectionChanged(selStart, selEnd)
+                onEditSelection(this, selStart, selEnd)
+            }
+
+            override fun onTextContextMenuItem(id: Int): Boolean =
+                super.onTextContextMenuItem(if (id == android.R.id.paste) android.R.id.pasteAsPlainText else id)
+        }
+        // El cuadro va con la fuente normal; negrita, itálica, subrayado y color de cada letra son spans (RichText.toEditorText).
+        if (item != null) {
+            et.setText(RichText.toEditorText(item.text, item.color, item.isBold, item.isItalic, item.isUnderline, item.runs))
+        } else {
+            et.setText("")
+        }
         et.setSelection(et.text.length)
+        editStyle =
+            if (item != null) RichText.styleAt(et.text, et.text.length - 1, CharStyle(item.color or 0xFF000000.toInt(), item.isBold, item.isItalic, item.isUnderline))
+            else CharStyle(editColor or 0xFF000000.toInt(), TextStore.bold(c), TextStore.italic(c), TextStore.underline(c))
+        if (item != null) {
+            TextStore.setBold(c, editStyle.bold)
+            TextStore.setItalic(c, editStyle.italic)
+            TextStore.setUnderline(c, editStyle.underline)
+        }
+        et.addTextChangedListener(object : TextWatcher {
+            private var from = 0
+            private var to = 0
+
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {
+                editChanging = true
+            }
+
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                from = start
+                to = start + count
+            }
+
+            override fun afterTextChanged(s: Editable) {
+                // Lo recién escrito (o reemplazado) toma el formato actual; si solo se borró, el cursor da el formato.
+                if (editor === et && to > from) RichText.applyStyle(s, from, min(to, s.length), editStyle)
+                editChanging = false
+                if (editor === et && to <= from) onEditSelection(et, et.selectionStart, et.selectionEnd)
+                from = 0
+                to = 0
+            }
+        })
         et.background = null
         et.setPadding(0, 0, 0, 0)
         et.includeFontPadding = false
@@ -1139,7 +1193,8 @@ internal class PageViewport(ctx: Context) : FrameLayout(ctx) {
         val pxMm = hypot(p1[0] - p0[0], p1[1] - p0[1])
         val ang = Math.toDegrees(Math.atan2((p1[1] - p0[1]).toDouble(), (p1[0] - p0[0]).toDouble())).toFloat()
         val sizePx = max(TextStore.size(c) * TextItem.MM_PER_UNIT * pxMm, 4f)
-        val tf = TextItem.typeface(TextStore.family(c), TextStore.bold(c), TextStore.italic(c))
+        // Fuente normal: la negrita y la itálica de cada letra van en sus spans (el tamaño y la fuente sí son de todo el texto).
+        val tf = TextItem.typeface(TextStore.family(c), false, false)
         val paint = Paint()
         paint.typeface = tf
         paint.textSize = sizePx
@@ -1147,9 +1202,8 @@ internal class PageViewport(ctx: Context) : FrameLayout(ctx) {
         val h = fm.descent - fm.ascent
         et.typeface = tf
         et.setTextSize(TypedValue.COMPLEX_UNIT_PX, sizePx)
-        et.setTextColor(editColor or 0xFF000000.toInt())
-        et.paintFlags = if (TextStore.underline(c)) et.paintFlags or Paint.UNDERLINE_TEXT_FLAG
-        else et.paintFlags and Paint.UNDERLINE_TEXT_FLAG.inv()
+        et.setTextColor(editColor or 0xFF000000.toInt()) // el de las letras sin color propio; las demás llevan su span
+        et.paintFlags = et.paintFlags and Paint.UNDERLINE_TEXT_FLAG.inv() // el subrayado es por letra (span)
         // Espaciado, altura de línea y alineado del texto que se edita (uno nuevo lleva los de siempre)
         val ed = editItem
         et.letterSpacing = (ed?.letterSpacing ?: 0f).coerceIn(TextItem.MIN_SPACING, TextItem.MAX_SPACING)
@@ -1172,11 +1226,60 @@ internal class PageViewport(ctx: Context) : FrameLayout(ctx) {
         et.rotation = ang + editRot
     }
 
-    /** El editor cambió algo en la barra de texto: si hay un cuadro abierto, se ve al instante. [colorChanged]: se eligió otro color. */
+    /**
+     * El editor cambió algo en la barra de texto: si hay un cuadro abierto, se ve al instante. [colorChanged]: se eligió otro color.
+     * Color, negrita, itálica y subrayado se aplican SOLO a las letras seleccionadas; sin selección, a lo que se escriba a continuación
+     * (como en Word). Tamaño y fuente son de todo el texto.
+     */
     fun textStyleChanged(colorChanged: Boolean) {
-        if (editor == null) return
-        if (colorChanged) editColor = PenStore.colors(context)[PenStore.colorIdx(context)]
+        val et = editor ?: return
+        val c = context
+        val ed = et.text
+        val s = min(et.selectionStart, et.selectionEnd).coerceAtLeast(0)
+        val e = max(et.selectionStart, et.selectionEnd).coerceAtLeast(0)
+        var color = editStyle.color
+        var bold = editStyle.bold
+        var italic = editStyle.italic
+        var under = editStyle.underline
+        if (colorChanged) {
+            color = PenStore.colors(c)[PenStore.colorIdx(c)] or 0xFF000000.toInt()
+            if (e > s) RichText.applyColor(ed, s, e, color)
+        }
+        val nb = TextStore.bold(c)
+        if (nb != bold) {
+            bold = nb
+            if (e > s) RichText.applyFlag(ed, s, e, 0, nb)
+        }
+        val ni = TextStore.italic(c)
+        if (ni != italic) {
+            italic = ni
+            if (e > s) RichText.applyFlag(ed, s, e, 1, ni)
+        }
+        val nu = TextStore.underline(c)
+        if (nu != under) {
+            under = nu
+            if (e > s) RichText.applyFlag(ed, s, e, 2, nu)
+        }
+        editStyle = CharStyle(color, bold, italic, under)
         layoutEditor()
+    }
+
+    /** El cursor o la selección se movió: lo que se escriba a continuación toma el formato de la letra anterior (o de la primera seleccionada). */
+    private fun onEditSelection(et: EditText, selStart: Int, selEnd: Int) {
+        if (editor !== et || editChanging) return
+        val ed = et.text
+        if (ed.isEmpty()) return
+        val i = if (selStart != selEnd) min(selStart, selEnd) else selStart - 1
+        val st = RichText.styleAt(ed, max(i, 0), editStyle)
+        if (st.same(editStyle)) return
+        val c = context
+        val barChanged = st.bold != editStyle.bold || st.italic != editStyle.italic || st.underline != editStyle.underline
+        editStyle = st
+        // La barra muestra el formato de donde está el cursor (B, I y U activos o no). El color no toca la paleta del lápiz.
+        TextStore.setBold(c, st.bold)
+        TextStore.setItalic(c, st.italic)
+        TextStore.setUnderline(c, st.underline)
+        if (barChanged) onTextStyle?.invoke()
     }
 
     /**
@@ -1190,7 +1293,16 @@ internal class PageViewport(ctx: Context) : FrameLayout(ctx) {
         editor = null
         val item = editItem
         editItem = null
-        val txt = et.text.toString().trim()
+        // Se quitan los espacios y saltos de línea de los extremos (trim) y el formato de cada letra pasa a recuadro + tramos (RichText.flatten).
+        val ed = et.text
+        val raw = ed.toString()
+        var a = 0
+        var z = raw.length
+        while (a < z && raw[a].isWhitespace()) a++
+        while (z > a && raw[z - 1].isWhitespace()) z--
+        val txt = raw.substring(a, z)
+        val baseColor = editColor or 0xFF000000.toInt()
+        val flat = RichText.flatten(RichText.readStyles(ed, baseColor), a, z, baseColor)
         val c = context
         (c.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(et.windowToken, 0)
         removeView(et)
@@ -1200,14 +1312,13 @@ internal class PageViewport(ctx: Context) : FrameLayout(ctx) {
         if (pl != null) {
             val size = TextStore.size(c)
             val family = TextStore.family(c)
-            val color = editColor or 0xFF000000.toInt()
             var changed = false
             if (item == null) {
                 if (txt.isNotEmpty()) {
                     val pre = pl.snapshot()
                     val t = TextItem.create(
-                        UUID.randomUUID().toString(), txt, size, family, TextStore.italic(c), TextStore.bold(c),
-                        TextStore.underline(c), color, editAx, editAy
+                        UUID.randomUUID().toString(), txt, size, family, flat.italic, flat.bold,
+                        flat.underline, flat.color, editAx, editAy, flat.runs
                     )
                     pl.layers[pl.selected].texts.add(t)
                     onRecord?.invoke(pre)
@@ -1219,18 +1330,20 @@ internal class PageViewport(ctx: Context) : FrameLayout(ctx) {
                 onRecord?.invoke(pre)
                 changed = true
             } else if (txt != item.text || abs(size - item.fontSize) > 0.01f || family != item.fontFamily ||
-                TextStore.italic(c) != item.isItalic || TextStore.bold(c) != item.isBold ||
-                TextStore.underline(c) != item.isUnderline || color != item.color
+                flat.italic != item.isItalic || flat.bold != item.isBold ||
+                flat.underline != item.isUnderline || flat.color != item.color ||
+                RichText.toHtml(txt, flat.runs) != item.richHtml()
             ) {
                 val pre = pl.snapshot() // el texto aún no se tocó: es el estado de antes
                 item.text = txt
                 item.fontSize = size
                 item.fontFamily = family
-                item.isItalic = TextStore.italic(c)
-                item.isBold = TextStore.bold(c)
-                item.isUnderline = TextStore.underline(c)
-                item.color = color
-                item.placeTopLeft(editAx, editAy) // conserva la esquina superior izquierda
+                item.isItalic = flat.italic
+                item.isBold = flat.bold
+                item.isUnderline = flat.underline
+                item.color = flat.color
+                item.setRuns(flat.runs) // después de poner el texto al que se refieren
+                item.placeTopLeft(editAx, editAy) // conserva la esquina superior izquierda; el recuadro abarca todas las líneas
                 onRecord?.invoke(pre)
                 changed = true
             }

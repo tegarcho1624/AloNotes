@@ -44,7 +44,9 @@ internal class TextSnap(
     val fw: Boolean = false,
     val ls: Float = 0f,
     val ta: Int = 0,
-    val lh: Float = 1f
+    val lh: Float = 1f,
+    /** El formato de palabras o letras como HTML sencillo (ver RichText); "" si no hay. */
+    val rich: String = ""
 )
 
 /** Estado lógico de una capa. Los trazos son inmutables, así que se guardan las referencias (no se copian los puntos). */

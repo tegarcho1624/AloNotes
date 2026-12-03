@@ -46,7 +46,8 @@ internal class ClipText(
     val fw: Boolean = false,
     val ls: Float = 0f,
     val ta: Int = 0,
-    val lh: Float = 1f
+    val lh: Float = 1f,
+    val rich: String = ""
 )
 
 internal class ClipLayer(
@@ -109,7 +110,7 @@ internal object PageClipboard {
                         t.text, t.fontSize, t.fontFamily, t.isItalic, t.isBold, t.isUnderline, t.color,
                         t.bounds.left, t.bounds.top, t.bounds.right, t.bounds.bottom, t.rotation, t.opacity, t.isLocked,
                         t.isFlippedH, t.isFlippedV, t.linkType, t.linkData,
-                        t.isFixedWidth, t.letterSpacing, t.textAlign, t.lineHeight
+                        t.isFixedWidth, t.letterSpacing, t.textAlign, t.lineHeight, t.richHtml()
                     )
                 }
                 layers.add(ClipLayer(ly.name, ly.isVisible, ly.opacity, strokes, imgs, texts, ly.blendMode, ly.isLocked))
@@ -165,7 +166,7 @@ internal object PageClipboard {
                         TextItem(
                             UUID.randomUUID().toString(), ct.text, ct.size, ct.family, ct.italic, ct.bold, ct.underline, ct.color,
                             RectF(ct.l, ct.t, ct.r, ct.b), ct.rot, ct.op, ct.lk, ct.fh, ct.fv, ct.lt, ct.ld,
-                            ct.fw, ct.ls, ct.ta, ct.lh
+                            ct.fw, ct.ls, ct.ta, ct.lh, ct.rich
                         )
                     )
                 }
